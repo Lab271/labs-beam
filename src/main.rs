@@ -15,8 +15,6 @@ mod artnet;
 mod capture;
 mod crop;
 mod flags;
-// Only the Windows camera path pools frames so far.
-#[cfg_attr(not(all(windows, feature = "camera")), allow(dead_code))]
 mod frame_pool;
 mod gl_saver;
 mod gpu_video;

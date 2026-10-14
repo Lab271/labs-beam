@@ -40,6 +40,7 @@ impl FramePool {
 
     /// An empty buffer with room for `len` bytes: a returned one if any is
     /// waiting, else a new one.
+    #[cfg_attr(not(all(windows, feature = "camera")), allow(dead_code))]
     pub fn take(&mut self, len: usize) -> Vec<u8> {
         let mut buf = self.returned.try_recv().unwrap_or_else(|_| {
             self.allocated += 1;
@@ -48,6 +49,19 @@ impl FramePool {
         buf.clear();
         buf.reserve(len);
         buf
+    }
+
+    /// A buffer of exactly `len` bytes, and whether it is new (zeroed). A
+    /// returned buffer of that length keeps what it held -- an earlier frame
+    /// from this pool -- for a producer that only rewrites what changed.
+    pub fn take_reusable(&mut self, len: usize) -> (Vec<u8>, bool) {
+        if let Ok(buf) = self.returned.try_recv()
+            && buf.len() == len
+        {
+            return (buf, false);
+        }
+        self.allocated += 1;
+        (vec![0; len], true)
     }
 
     /// Hand `buf` to readers; it comes back to this pool when they are done.
@@ -97,6 +111,21 @@ mod tests {
         assert_eq!(again.as_ptr(), ptr, "the same allocation came back");
         assert!(again.is_empty());
         assert_eq!(pool.allocated, 2);
+    }
+
+    #[test]
+    fn a_reusable_buffer_keeps_its_contents() {
+        let mut pool = FramePool::new();
+        let (mut b, fresh) = pool.take_reusable(4);
+        assert!(fresh);
+        b.copy_from_slice(&[1, 2, 3, 4]);
+        drop(pool.share(b));
+        assert_eq!(pool.take_reusable(4), (vec![1, 2, 3, 4], false));
+        // Another size: a returned buffer is not reused, a fresh one is made.
+        let (b, _) = pool.take_reusable(4);
+        drop(pool.share(b));
+        assert_eq!(pool.take_reusable(8), (vec![0; 8], true));
+        assert_eq!(pool.allocated, 3);
     }
 
     #[test]
