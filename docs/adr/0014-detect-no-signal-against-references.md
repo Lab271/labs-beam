@@ -79,5 +79,13 @@ stay in Electron's `noSignalReferences` shape in settings.json, so either
 app reads the other's captures. The Inputs pane has a count, "Capture from
 left/right half" and Clear per input. Checked end to end with `--mock` and
 `INPUT_VIEWER_CAPTURE_REFERENCE`: the matched half shows the board, the
-other stays live. Not ported: orphan pruning (references for a device id
-that no longer exists are kept, and ignored).
+other stays live.
+
+Orphans (#12): Settings > Inputs lists reference sets whose device is not
+in the current device list, with a count and a Remove button per set, and
+the first device list logs them. Nothing removes them by itself, as in
+Electron. One deliberate difference: an empty device list offers nothing,
+where Electron reported every set as orphaned, because before enumeration
+or without camera permission a Remove there would wipe the wall's
+references. `BEAM_ORPHANED_REFERENCES=1` in a review run seeds two such sets
+to look at.

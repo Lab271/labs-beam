@@ -248,6 +248,49 @@ pub fn clear(value: &mut Option<Value>, device: &str) {
     }
 }
 
+/// A device's reference set whose device is not connected (#12).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Orphan {
+    pub device: String,
+    /// References stored for it, decodable or not: what Remove would delete.
+    pub count: usize,
+}
+
+/// How many references an entry of `noSignalReferences` holds, in either of
+/// the shapes `load` accepts.
+fn stored_count(info: &Value) -> usize {
+    match info.get("references") {
+        Some(Value::Array(list)) => list.len(),
+        _ if info.get("dataUrl").is_some() => 1,
+        _ => 0,
+    }
+}
+
+/// `findOrphanedReferences`: reference sets whose device is not among the
+/// ones enumerated now, sorted by device id. References are keyed strictly
+/// by device id, so a card moved to another slot (a new Windows device path)
+/// leaves its set stranded, and detection says "has signal" for it forever.
+///
+/// "Not enumerated now" is all this can know: a device that is merely
+/// unplugged looks the same, so these are offered for removal, never removed
+/// (ADR 0014). An empty enumeration yields nothing: before the first device
+/// list arrives, or without camera permission, every set would look
+/// orphaned -- Electron reported them all, and a Remove there would wipe the
+/// wall's references.
+pub fn orphans(value: Option<&Value>, present: &[&str]) -> Vec<Orphan> {
+    let Some(Value::Object(map)) = value else { return Vec::new() };
+    if present.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<Orphan> = map.iter()
+        .filter(|(device, _)| !present.contains(&device.as_str()))
+        .map(|(device, info)| Orphan { device: device.clone(), count: stored_count(info) })
+        .filter(|o| o.count > 0)
+        .collect();
+    out.sort_by(|a, b| a.device.cmp(&b.device));
+    out
+}
+
 // ------------------------------------------------------------------- worker
 
 struct Job {
@@ -397,6 +440,72 @@ mod tests {
         let url = encode_data_url(&solid(8, 8, [1, 2, 3]));
         let v = json!({ "dev": { "dataUrl": url, "width": 8, "height": 8 } });
         assert_eq!(load(Some(&v))["dev"].len(), 1);
+    }
+
+    // ---- detection-orphans.test.js
+
+    fn with_refs(sets: &[(&str, usize)]) -> Option<Value> {
+        let mut value = None;
+        for (device, n) in sets {
+            for i in 0..*n {
+                append(&mut value, device, &solid(8, 8, [i as u8, 0, 0]));
+            }
+        }
+        value
+    }
+
+    #[test]
+    fn no_orphans_when_every_set_has_its_device() {
+        let v = with_refs(&[("a", 1), ("b", 2)]);
+        assert!(orphans(v.as_ref(), &["a", "b", "c"]).is_empty());
+    }
+
+    #[test]
+    fn a_set_whose_device_is_absent_is_an_orphan_with_its_count() {
+        let v = with_refs(&[("a", 1), ("gone", 2)]);
+        // The count matters: the UI says how much Remove would delete.
+        assert_eq!(orphans(v.as_ref(), &["a"]), vec![Orphan { device: "gone".into(), count: 2 }]);
+    }
+
+    #[test]
+    fn orphans_come_sorted_by_device_id() {
+        let v = with_refs(&[("z", 1), ("m", 1), ("a", 1)]);
+        let ids: Vec<String> = orphans(v.as_ref(), &["other"]).into_iter().map(|o| o.device).collect();
+        assert_eq!(ids, ["a", "m", "z"]);
+    }
+
+    #[test]
+    fn an_empty_device_list_offers_nothing() {
+        // Before enumeration, or without camera permission, everything would
+        // look orphaned; Remove must not be offered for the wall's references.
+        let v = with_refs(&[("a", 1)]);
+        assert!(orphans(v.as_ref(), &[]).is_empty());
+    }
+
+    #[test]
+    fn orphans_count_the_old_shape_and_undecodable_entries_and_skip_empty_sets() {
+        let v = json!({
+            "old": { "dataUrl": "data:image/png;base64,AAAA" },
+            "broken": { "references": [{ "dataUrl": "not a data url" }] },
+            "empty": { "references": [] },
+            "junk": 42,
+        });
+        assert_eq!(orphans(Some(&v), &["x"]), vec![
+            Orphan { device: "broken".into(), count: 1 },
+            Orphan { device: "old".into(), count: 1 },
+        ]);
+        assert!(orphans(None, &["x"]).is_empty());
+        assert!(orphans(Some(&json!([])), &["x"]).is_empty());
+    }
+
+    #[test]
+    fn removing_an_orphan_keeps_the_other_sets() {
+        let mut v = with_refs(&[("a", 1), ("gone", 2)]);
+        for o in orphans(v.as_ref(), &["a"]) {
+            clear(&mut v, &o.device);
+        }
+        assert!(orphans(v.as_ref(), &["a"]).is_empty());
+        assert_eq!(load(v.as_ref())["a"].len(), 1);
     }
 
     #[test]
