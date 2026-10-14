@@ -1,0 +1,156 @@
+# Beam
+
+Beam shows the Lab271 video wall's capture inputs side by side, two halves
+on a 6000x1200 wall. When nothing is plugged in it shows a split-flap
+"NO SIGNAL" board, then rotating screensavers.
+
+- **What it is:** a native Rust/[egui](https://github.com/emilk/egui)
+  rewrite of the Electron Input Viewer
+  ([`LAB271/labs-input-viewer`](https://github.com/LAB271/labs-input-viewer)).
+- **What it ships as:** one binary (~16 MB), no Chromium, Windows and macOS.
+- **Its design:** recorded decision by decision in [`docs/adr`](docs/adr/README.md).
+
+```sh
+cargo run --release -- --mock                 # 4 synthetic inputs, no hardware
+cargo run --release -- --mock=2 --no-signal   # split-flap board
+cargo run --release -- --mock=1 --no-signal --screensaver-delay=0 --screensaver=plasma
+cargo run --release                           # real capture devices (nokhwa)
+cargo run --release -- --test-pattern --hud   # two 4K60 inputs, frame-rate overlay
+cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail)
+cargo test
+cargo run --release --example capture_rate -- --list   # how fast do the cards deliver?
+```
+
+All test flags are listed in `src/flags.rs`. `--mock` and the other test runs
+never write settings and skip the single-instance lock, so they can run
+beside a real copy.
+
+## What it does
+
+| Feature | Where | From the Electron app |
+|---|---|---|
+| Dual / single view, Multi-view, per-half pickers over the top edge | `app.rs` | `renderer.js`, dropdown 2b |
+| Shortcut table as single source, legend on the bottom edge | `shortcuts.rs` | `shortcuts.js` |
+| Capture health and reopen backoff | `health.rs` | `stream-health.js` |
+| YUY2 converted on the GPU, 4K60 per card | `gpu_video.rs`, `yuv.rs` | Chromium |
+| Black-bar cropping | `crop.rs` | `content-box.js` |
+| No-signal references, compared off the video path | `reference.rs` | `detection-simple.js` |
+| Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
+| Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
+| Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
+| Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
+| Audio paired with its card, per-half volume, Output volume | `audio.rs`, `audio/` | `startVideoStream` |
+| Art-Net lighting following the screensaver | `artnet/` | `artnet-sync.js` |
+| Remote keyboard (presenter's PgUp/PgDn) | `remote_key.rs` | `remote-key-send` |
+| Interruptible transitions, reduced motion | `transition.rs` | `renderer.js` |
+| Silent auto-update, single instance, display kept awake | `update.rs`, `single_instance.rs` | electron-updater |
+| Daily log file, bounded | `filelog.rs` | `file-log.js` |
+
+Not carried over: setting the OS master volume, WebGPU compositing, and the
+~20 Electron screensavers that need their JS orchestration rewritten (three
+painter-drawn savers stand in).
+
+## On the wall
+
+The wall is Windows 11 with two Elgato 4K60 Pro MK.2 cards. Its startup
+script lives in `LAB271/labs-videowall-config`.
+
+- **Install:** per user, with the `Setup.exe` from a release, into
+  `%LocalAppData%\Beam`.
+- **Settings and logs:** `%APPDATA%\Beam\` (`settings.json`,
+  `logs\beam-YYYY-MM-DD.log`).
+- **Moving from Electron:** on first run Beam imports the Electron app's
+  `%APPDATA%\input-viewer\settings.json`.
+
+Measured on the wall (2026-10-13):
+
+- **One card:** 60 fps.
+- **Both cards streaming at once:** about 44 fps each. That ceiling is
+  below Beam: `capture_rate` gets the same from two separate processes.
+
+## Releases and auto-update
+
+Built by [`release.yml`](.github/workflows/release.yml) with
+[Velopack](https://velopack.io):
+
+```sh
+gh workflow run release.yml                 # dry run: installers as artifacts
+gh workflow run release.yml -f publish=true # tag + GitHub release (main only)
+```
+
+- **Versions:** derived from Conventional Commits since the last `v*` tag, or
+  pick one with `-f bump=minor`. There is no bump commit: the tag is the
+  source of truth, and `Cargo.toml` stays at `0.0.0` in git.
+- **Pull requests:** each one gets the same build as a packaging check.
+- **Updates are silent:**
+  - Checked a few seconds after start and every six hours.
+  - Downloaded in the background.
+  - Applied when the app next stops, or at the next start if it was killed.
+  - The only UI is a line in the Settings footer.
+
+Updates only run in an installed copy; `cargo run` logs that the updater is
+disabled and carries on.
+
+## Settings
+
+`<config>/Beam/settings.json`, in the Electron app's format (same keys).
+Every change is written 300 ms after it settles, atomically. A file that does
+not parse is moved aside to `settings.json.corrupt-<time>` rather than
+overwritten.
+
+What the import from Electron carries over:
+
+- **Kept:** layout, Multi-view, volumes, the remote keyboard, Art-Net and
+  no-signal references.
+- **Lost:** input names and enabled flags. Electron keys them by Chromium's
+  salted `deviceId`, which nothing outside Chromium can reproduce. Beam keys
+  inputs by the device path (Windows) or AVFoundation's `uniqueID` (macOS),
+  so a name stays with its card across restarts.
+
+## Headless screenshots
+
+`screencapture` needs Screen Recording permission; Beam reads its own
+framebuffer instead:
+
+```sh
+BEAM_SCREENSHOT=out.png BEAM_OPEN=dropdown cargo run -- --mock
+```
+
+`BEAM_OPEN` takes `dropdown`, `legend`, `settings`, or `settings:<pane>`.
+The other hooks are documented in `src/review.rs`.
+
+## Screensavers on the GPU
+
+eframe runs on its **glow** (OpenGL) backend, so the Electron savers' GLSL
+runs unchanged apart from the `#version` line. The shaders in `shaders/` are
+generated from a labs-input-viewer checkout, not hand-copied:
+
+```sh
+node shaders/extract.mjs ../labs-input-viewer
+```
+
+All shaders compile a couple of seconds after start, so a saver's first
+activation never stalls the picture.
+
+## Render test: `--test-pattern --hud`
+
+`--test-pattern[=WxH@FPS]` (default `3840x2160@60`) gives two mock inputs a
+motion test pattern in YUY2, the way the cards deliver 4K. `--hud` overlays,
+per half:
+
+- the source and shown frame rates;
+- frames skipped;
+- the delay from capture to upload.
+
+It also logs a `[Render]` line every 5 s. What each part of the pattern shows
+is listed in `src/testpattern.rs`.
+
+## Cameras on macOS
+
+Camera permission belongs to the app that launched the process. Run from
+Terminal or iTerm to get the prompt. **OBS Virtual Camera does not work**:
+it only offers BGRA, which nokhwa's AVFoundation backend rejects.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).

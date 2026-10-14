@@ -1,0 +1,56 @@
+[package]
+name = "beam"
+# Set from the v* tag by .github/workflows/release.yml at build
+# time; the tag, not this line, is the source of truth for releases.
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Beam: shows the video wall's capture inputs, on egui/eframe"
+publish = false
+
+[[bin]]
+name = "beam"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+bytes = "1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Audio capture and playback: WASAPI on Windows, CoreAudio on macOS (audio.rs).
+cpal = "0.18"
+dirs = "7"
+# glow rather than the default wgpu: the screensavers are the Electron app's
+# GLSL, and glow runs it unchanged apart from the #version line.
+eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+keepawake = "0.6"
+nokhwa = { version = "0.10", features = ["input-native", "output-threaded"], optional = true }
+# Lock-free single-producer rings between the capture and output callbacks.
+rtrb = "0.4.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+velopack = { version = "1", features = ["public-utils"] }
+
+[features]
+default = ["camera"]
+# Real capture devices through nokhwa (AVFoundation / Media Foundation / V4L2).
+# Build with --no-default-features for a mock-only binary.
+camera = ["dep:nokhwa"]
+
+[profile.dev]
+# Frame conversion and detection loop over every pixel; unoptimised they are
+# slow enough to drop frames on a 4K capture card.
+opt-level = 2
+
+# nokhwa's Media Foundation bindings, patched: they threw away fractional
+# frame rates (59.94 = 60000/1001) and could set a format at a low step of the
+# driver's frame-rate ladder, so the wall's Elgato cards delivered ~13 fps
+# where Chromium gets 59.94. See vendor/nokhwa-bindings-windows/PATCHED.md.
+[patch.crates-io]
+nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }
+
+[build-dependencies]
+winresource = "0.1"
