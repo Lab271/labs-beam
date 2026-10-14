@@ -19,6 +19,7 @@ mod gl_saver;
 mod gpu_video;
 mod health;
 mod logo;
+mod mdns;
 mod metaballs;
 mod os_volume;
 mod permissions;
