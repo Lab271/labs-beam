@@ -405,25 +405,15 @@ mod camera {
         log_info!("[Video] {} stream: {}x{} {:?} @ {}fps", d.label, f.resolution().width_x,
             f.resolution().height_y, f.format(), f.frame_rate());
         let mut seq = 0;
+        let mut pool = crate::frame_pool::FramePool::new();
         // Where a frame's time goes, once per 120 frames: waiting for the
-        // card, or converting to RGBA on this one thread.
+        // card, or copying/converting it on this one thread.
         let (mut read_time, mut convert_time, mut n) = (Duration::ZERO, Duration::ZERO, 0u32);
         let mut window = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let t0 = Instant::now();
-            let buf = cam.frame().map_err(|e| e.to_string())?;
-            let t1 = Instant::now();
             seq += 1;
-            let res = buf.resolution();
-            let (w, h) = (res.width_x as usize, res.height_y as usize);
-            // YUY2 goes to the GPU as it arrived; anything else is converted
-            // here, as before.
-            let frame = if buf.source_frame_format() == FrameFormat::YUYV && w % 2 == 0 && buf.buffer().len() == w * h * 2 {
-                Frame::new_yuyv(w, h, buf.buffer_bytes(), seq)
-            } else {
-                let img = buf.decode_image::<RgbAFormat>().map_err(|e| e.to_string())?;
-                Frame::new(img.width() as usize, img.height() as usize, pixels_from_rgba(img.into_raw()), seq)
-            };
+            let (frame, t1) = next_frame(&mut cam, &mut pool, seq)?;
             let t2 = Instant::now();
             publish(shared, frame, ctx);
             read_time += t1 - t0;
@@ -431,16 +421,61 @@ mod camera {
             n += 1;
             if n == 120 {
                 let secs = window.elapsed().as_secs_f64();
-                log_info!("[Video] {}: {:.1} fps delivered; per frame {:.1} ms waiting for the card, {:.1} ms converting",
+                log_info!("[Video] {}: {:.1} fps delivered; per frame {:.1} ms waiting for the card, {:.1} ms copying/converting; {} frame buffers",
                     d.label, f64::from(n) / secs,
                     read_time.as_secs_f64() * 1000.0 / f64::from(n),
-                    convert_time.as_secs_f64() * 1000.0 / f64::from(n));
+                    convert_time.as_secs_f64() * 1000.0 / f64::from(n),
+                    pool.allocated);
                 (read_time, convert_time, n) = (Duration::ZERO, Duration::ZERO, 0);
                 window = Instant::now();
             }
         }
         let _ = cam.stop_stream();
         Ok(())
+    }
+
+    /// One frame, and when the card handed it over.
+    ///
+    /// Windows: the patched bindings lend the locked Media Foundation buffer
+    /// (`vendor/nokhwa-bindings-windows`, PATCHED.md), and a YUY2 frame is
+    /// copied once, into a pooled buffer whose pages are already mapped. It
+    /// used to be copied twice, each time into a fresh 16.6 MB allocation:
+    /// into a `Vec` in the bindings, then into `Bytes` in nokhwa's `Buffer`
+    /// (#7).
+    #[cfg(windows)]
+    fn next_frame(cam: &mut nokhwa::Camera, pool: &mut crate::frame_pool::FramePool, seq: u64) -> Result<(Frame, Instant), String> {
+        let format = cam.camera_format();
+        let res = format.resolution();
+        let (w, h) = (res.width_x as usize, res.height_y as usize);
+        let raw = cam.frame_raw().map_err(|e| e.to_string())?;
+        let got = Instant::now();
+        if format.format() == FrameFormat::YUYV && w % 2 == 0 && raw.len() == w * h * 2 {
+            let mut buf = pool.take(raw.len());
+            buf.extend_from_slice(&raw);
+            return Ok((Frame::new_yuyv(w, h, pool.share(buf), seq), got));
+        }
+        // Not 4K YUY2 as the wall's cards send, or the bytes disagree with
+        // the format: decode as before, and re-read the format afterwards,
+        // as `frame()` does before every frame.
+        let buf = nokhwa::Buffer::new(res, &raw, format.format());
+        let _ = cam.refresh_camera_format();
+        let img = buf.decode_image::<RgbAFormat>().map_err(|e| e.to_string())?;
+        Ok((Frame::new(img.width() as usize, img.height() as usize, pixels_from_rgba(img.into_raw()), seq), got))
+    }
+
+    /// Elsewhere nokhwa's `Buffer` already shares its bytes (`buffer_bytes`
+    /// is a refcount, not a copy), so YUY2 goes to the GPU as it arrived.
+    #[cfg(not(windows))]
+    fn next_frame(cam: &mut nokhwa::Camera, _pool: &mut crate::frame_pool::FramePool, seq: u64) -> Result<(Frame, Instant), String> {
+        let buf = cam.frame().map_err(|e| e.to_string())?;
+        let got = Instant::now();
+        let res = buf.resolution();
+        let (w, h) = (res.width_x as usize, res.height_y as usize);
+        if buf.source_frame_format() == FrameFormat::YUYV && w % 2 == 0 && buf.buffer().len() == w * h * 2 {
+            return Ok((Frame::new_yuyv(w, h, buf.buffer_bytes(), seq), got));
+        }
+        let img = buf.decode_image::<RgbAFormat>().map_err(|e| e.to_string())?;
+        Ok((Frame::new(img.width() as usize, img.height() as usize, pixels_from_rgba(img.into_raw()), seq), got))
     }
 }
 

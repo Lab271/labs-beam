@@ -24,3 +24,25 @@ state, negotiated 3840x2160 @ 59.94 and measured 60 fps.
    as 1001.
 
 Worth offering upstream (l1npengtul/nokhwa) once confirmed on the hardware.
+
+## Beam: lend the frame instead of copying it (#7)
+
+Marked `PATCHED (Beam)`. With both cards open Beam got ~31 fps per card
+where `examples/capture_rate.rs` gets ~44 (2026-10-13). Each 16.6 MB YUY2
+frame was copied twice into fresh allocations before Beam saw it: here into
+a new `Vec`, then by nokhwa's `Buffer::with_timestamp` into `Bytes`. A fresh
+allocation that size is ~4,000 pages the OS maps and zeroes, per copy.
+
+4. **`raw_bytes` lends the locked buffer.** It returns `Cow::Borrowed` over
+   the locked `IMFMediaBuffer` and keeps it locked in the device until the
+   next `raw_bytes`, `stop_stream` or drop. The `Cow`'s borrow of `&mut self`
+   means no caller can hold the slice past the unlock. Beam calls
+   `frame_raw()` and copies once, into a pooled buffer
+   (`src/frame_pool.rs`). `frame()` still works: it copies, as before.
+5. **2D buffers are locked with `Lock2D`** when their rows are packed (pitch
+   x height == `GetContiguousLength`). `Lock` on a 2D buffer may allocate
+   and copy a contiguous version; Microsoft's docs say to prefer `Lock2D`.
+   Padded or planar buffers fall back to `Lock`.
+6. **The buffer is unlocked.** The original never called `Unlock`.
+
+Compile-checked only (CI, Windows); measure on the wall with `--hud`.

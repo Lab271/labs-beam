@@ -63,3 +63,13 @@ card's bytes are uploaded as a half-width texture and a shader writes the
 RGBA picture (BT.709 limited range; `yuv.rs` is the CPU twin, with tests):
 half the bytes uploaded, nothing per pixel on the CPU. On the wall: capture
 ~40 fps, UI 60 fps at full wall size (was ~30).
+
+**Fewer copies per frame (#7, 2026-10-14).** Two cards capped at ~31 fps
+each in Beam against ~44 without it. Each YUY2 frame is now copied once on
+the capture thread, out of the locked Media Foundation buffer into a pooled
+buffer (it was copied twice into fresh 16.6 MB allocations), and uploaded
+through a pixel buffer object (M3 Pro: 2.5 -> 0.9 ms of UI thread per 4K
+upload). Mipmaps stay: the wall draws 3840x2160 at 1200/2160 = 0.56, where
+this ADR measured moiré without them. Only as many levels are generated as
+the smallest draw needs (`gpu_video::mip_levels`): one on the wall, none at
+0.9 and up, the whole chain while picker tiles are open.
