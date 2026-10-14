@@ -10,8 +10,7 @@
 //! On first launch the Electron file is imported. What carries over is the
 //! layout -- centerGap, borderWidth, layoutMode, multiView -- the halves'
 //! volumes, the remote keyboard and Art-Net keys, and every key this app does
-//! not use (Electron's systemVolume...), kept verbatim in
-//! `extra` and written back unchanged. Input names do **not** carry over:
+//! not use, kept verbatim in `extra` and written back unchanged. Input names do **not** carry over:
 //! Electron keys `inputs` by Chromium's deviceId, a salted hash nothing outside
 //! Chromium can reproduce, and stores no label to match on instead. Those
 //! entries are kept but stay inert.
@@ -137,10 +136,11 @@ pub struct Settings {
     /// its renderer's defaults (main sets none, E7).
     pub left_volume: f32,
     pub right_volume: f32,
-    /// The capsule's Output volume, 0..1: the app's own master gain. Not
-    /// Electron's `systemVolume`, which was the OS master volume and is kept
-    /// untouched in `extra`; reusing it would attenuate twice on an import.
-    pub output_volume: f32,
+    /// The OS master volume Beam last set from the Output slider, 0-100, as
+    /// Electron's `systemVolume`: a record, never applied at startup -- the
+    /// OS keeps its own level, and it is read from there (`os_volume.rs`).
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub system_volume: Option<u8>,
     pub left_device_id: Option<String>,
     pub right_device_id: Option<String>,
     /// The input both halves start on. None: the first enabled one.
@@ -178,7 +178,7 @@ impl Default for Settings {
             border_width: 0.0,
             left_volume: 1.0,
             right_volume: 1.0,
-            output_volume: 1.0,
+            system_volume: None,
             left_device_id: None,
             right_device_id: None,
             default_input_id: None,
@@ -227,9 +227,10 @@ impl Settings {
         };
         self.center_gap = clamp(self.center_gap, &CENTER_GAP_RANGE, 60.0);
         self.border_width = clamp(self.border_width, &BORDER_WIDTH_RANGE, 0.0);
-        for v in [&mut self.left_volume, &mut self.right_volume, &mut self.output_volume] {
+        for v in [&mut self.left_volume, &mut self.right_volume] {
             *v = clamp(*v, &VOLUME_RANGE, 1.0);
         }
+        self.system_volume = self.system_volume.map(|v| v.min(100));
         self.artnet_max_brightness = unit(self.artnet_max_brightness, crate::artnet::DEFAULT_MAX_BRIGHTNESS);
         self.artnet_spot_depth = unit(self.artnet_spot_depth, crate::artnet::DEFAULT_SPOT_DEPTH);
         self.logo_width = self.logo_width.filter(|w| w.is_finite()).map(|w| w.clamp(*LOGO_WIDTH_RANGE.start(), *LOGO_WIDTH_RANGE.end()));
@@ -413,14 +414,16 @@ mod tests {
         assert_eq!((s.center_gap, s.border_width, s.multi_view), (80.0, 12.0, false));
         assert_eq!(s.name_of("4f1c0e9a"), Some("Booth"));
         // rightVolume is absent: Electron's renderer default, full.
-        assert_eq!((s.left_volume, s.right_volume, s.output_volume), (0.5, 1.0, 1.0));
+        assert_eq!((s.left_volume, s.right_volume), (0.5, 1.0));
+        assert_eq!(s.system_volume, Some(35));
     }
 
     #[test]
     fn volumes_are_pulled_into_range_and_audio_device_round_trips() {
-        let mut s = parse(r#"{ "leftVolume": 7, "rightVolume": -1, "outputVolume": 0.25,
+        let mut s = parse(r#"{ "leftVolume": 7, "rightVolume": -1, "systemVolume": 35.5,
             "inputs": { "x": { "audioDevice": "2- game capture" } } }"#).unwrap();
-        assert_eq!((s.left_volume, s.right_volume, s.output_volume), (1.0, 0.0, 0.25));
+        assert_eq!((s.left_volume, s.right_volume), (1.0, 0.0));
+        assert_eq!(s.system_volume, None, "not a whole percentage: dropped, not guessed");
         assert_eq!(s.inputs["x"].audio_device.as_deref(), Some("2- game capture"));
         s.input_mut("y");
         let back: Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
@@ -437,7 +440,7 @@ mod tests {
         assert_eq!(back["artnetUrl"], "http://relay.local");
         assert_eq!(back["artnetSceneBySaver"]["plasma"], "warm");
         assert_eq!(back["leftVolume"], 0.5);
-        assert_eq!(back["systemVolume"], 35, "the OS volume Electron kept is preserved, not reinterpreted");
+        assert_eq!(back["systemVolume"], 35, "the OS volume Electron kept is preserved, a whole percentage");
         assert_eq!(back["layoutMode"], "single");
         assert_eq!(back["centerGap"], 80.0);
     }

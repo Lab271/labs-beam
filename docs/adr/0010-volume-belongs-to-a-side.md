@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | **Status** | Accepted |
-| **Date** | 2026-01-24 (#25, 6caf489); 2026-08-25 (#283) |
+| **Date** | 2026-01-24 (#25, 6caf489); 2026-08-25 (#283); 2026-10-14 (Beam #11) |
 | **Area** | Capture |
 | **Evidence** | `renderer.js:1329-1404` (gain node per side), `:1436-1489` (polling), `buildPickerVolume` :2885; `src/main/index.js:682-795`; USER_GUIDE |
 | **egui verdict** | Adapt |
-| **egui status** | Partial |
+| **egui status** | Done |
 
 ## Context
 
@@ -39,7 +39,7 @@ calls; the polling concern disappears, since a native read costs
 microseconds. Keep `leftVolume` / `rightVolume` and `systemVolume` in
 `settings.json`.
 
-Prototype: **partial** (`src/audio.rs`).
+Prototype: **done** (`src/audio.rs`, `src/os_volume.rs`).
 
 - Each wall picker has its half's volume slider, a "Both halves" picker
   sets both, and the capsule has Output volume, as dropdown 2b
@@ -48,16 +48,32 @@ Prototype: **partial** (`src/audio.rs`).
   state. Persisted as `leftVolume` / `rightVolume` (0..1, default 1, the
   renderer's defaults since main sets none, E7).
 - **Gain rule.** One capture per device, not per side, so a device's gain
-  is the **largest** volume among the audible halves showing it, times the
-  output volume. Dual: both halves audible; single: only the left. Max, not
+  is the **largest** volume among the audible halves showing it (times
+  Beam's own output gain, which is unity whenever the OS applies the Output
+  level; see below). Dual: both halves audible; single: only the left. Max, not
   sum: a sum is E12's double level; not average: turning one copy down must
   not quiet the other half. All audible devices are mixed into the default
   output device (which cpal follows when the default changes).
-- **Not ported: the OS master volume.** Output volume is the app's own
-  master gain, `outputVolume` (0..1, default 1). Electron's `systemVolume`
-  mirrored the OS level; reading it as an app gain would attenuate twice on
-  an import, so it is kept untouched in settings.json. Setting the OS
-  volume natively (WASAPI `IAudioEndpointVolume`, CoreAudio) is still open.
+- **Output is the OS master volume** of the default output device, as in
+  Electron: WASAPI `IAudioEndpointVolume` on Windows, the default device's
+  virtual main volume through CoreAudio on macOS, both looked up afresh on
+  every call so a change of default device is followed. The calls run on
+  their own thread, coalescing a drag into its latest value.
+  - **The OS owns the value.** It is read at startup and every second while
+    the controls are open, so a change made outside Beam (the Windows mixer,
+    a volume key) shows. A saved level is never applied at startup: the OS
+    keeps its own, and re-applying ours would undo outside changes.
+    `systemVolume` (0-100) records what Beam last set, as Electron's did.
+  - **OS mute** shows as 0%, and the speaker button restores the OS level;
+    setting a level above 0 clears the mute.
+  - **Beam's own gain is unity** while the OS applies the level, so nothing
+    is attenuated twice. The prototype's app-level `outputVolume` is gone
+    (an existing key is kept untouched in settings.json).
+  - **Test runs never touch the OS** (`--mock`, `--test-pattern`,
+    `BEAM_SCREENSHOT`): the slider drives an in-memory stand-in applied as
+    Beam's own gain, so the mock tones still follow it. Where there is no OS
+    volume to set (no default output, or a device without a volume control)
+    the slider falls back to Beam's own gain for that run, from 100%.
 - The mixed level is logged (`[Audio] output rms ... dBFS`) every 5 s in
   mock and `--hud` runs and every 10 min otherwise, so a gain can be
   checked from the log.

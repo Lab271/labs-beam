@@ -35,9 +35,11 @@
 //! (`Digital Audio Interface (Mock Input N)`) so it goes through the same
 //! pairing rule a capture card's audio does.
 //!
-//! The capsule's Output volume is the app's own master gain (`outputVolume`).
-//! Electron's slider set the **OS** master volume (`systemVolume`); that is
-//! not ported, and `systemVolume` is kept untouched in settings.json.
+//! The capsule's Output volume is the **OS** master volume of the default
+//! output, as Electron's was (`os_volume.rs`): the output gain here is then
+//! unity. It is Beam's own gain only where there is no OS volume to set --
+//! test runs, which never touch the OS, and a device without a volume
+//! control.
 
 mod mix;
 pub mod pairing;
