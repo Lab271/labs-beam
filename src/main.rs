@@ -15,11 +15,14 @@ mod artnet;
 mod capture;
 mod crop;
 mod flags;
+mod gl_saver;
 mod gpu_video;
 mod health;
 mod logo;
+mod metaballs;
 mod os_volume;
 mod permissions;
+mod reaction_diffusion;
 mod reference;
 mod remote_key;
 mod render_stats;
@@ -30,10 +33,12 @@ mod shader_saver;
 mod settings_status;
 mod shortcuts;
 mod single_instance;
+mod starfield;
 mod testpattern;
 mod thumbs;
 mod transition;
 mod update;
+mod voronoi;
 mod weather;
 mod weather_source;
 mod weather_states;
@@ -94,10 +99,14 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Beam")
-            .with_inner_size([1500.0, 500.0])
+            .with_inner_size(flags.window.unwrap_or([1500.0, 500.0]))
+            // A wall-sized review window is wider than any desk monitor.
+            .with_clamp_size_to_monitor_size(flags.window.is_none())
             .with_min_inner_size([480.0, 160.0])
             .with_icon(window_icon()),
         renderer: eframe::Renderer::Glow,
+        // A size asked for on the command line wins over the remembered one.
+        persist_window: flags.window.is_none(),
         ..Default::default()
     };
     eframe::run_native(

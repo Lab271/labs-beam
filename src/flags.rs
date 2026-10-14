@@ -14,6 +14,7 @@
 //! | `--hud` | Prototype only: per-half frame-rate and latency overlay, and a `[render]` log line every 5s. |
 //! | `--mock-shape=W:H` | Prototype only: mock inputs letterboxed at that shape inside pure black, as the cards fit a source of another shape -- to watch cropping (ADR 0015). |
 //! | `--weather-state=N\|LABEL` | Prototype only: Weather shows a canned reading from `weather_states.rs` -- by index, label, or a label prefix only one state has, such as `snow` -- instead of the live one, so rain, snow, fog and night can be reviewed. Electron does this with the preview's A key. |
+//! | `--window=WxH` | Prototype only: the window's starting size in points instead of 1500x500 -- to look at a saver at wall scale (`--window=3000x600` is 6000x1200 pixels on a Retina Mac). |
 //! | `--mock-fault=dark\|stall\|fail` | Prototype only: the last mock input goes dark, stalls after 10 s, or fails to open -- to watch the health policy reopen it. |
 //! | `--artnet-url=URL` | Prototype only: Art-Net on, against URL, for this run. Honoured only where settings are never written (`--mock`, review runs), which is also where settings.json is not read -- so a test relay can never end up in the wall's file. |
 //!
@@ -43,6 +44,8 @@ pub struct Flags {
     pub mock_shape: Option<f64>,
     /// Index into `weather_states::STATES`.
     pub weather_state: Option<usize>,
+    /// Starting window size in points.
+    pub window: Option<[f32; 2]>,
     pub artnet_url: Option<String>,
     pub unrecognised: Vec<String>,
 }
@@ -59,6 +62,7 @@ impl Default for Flags {
             mock_fault: None,
             mock_shape: None,
             weather_state: None,
+            window: None,
             artnet_url: None,
             unrecognised: Vec::new(),
         }
@@ -105,6 +109,11 @@ where
             ("--weather-state", Some(v)) => match crate::weather_states::find(v) {
                 Some(i) => flags.weather_state = Some(i),
                 None => flags.unrecognised.push(arg.to_owned()),
+            },
+            ("--window", Some(v)) => match v.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))) {
+                // At least the window's minimum size; 16k covers any wall.
+                Some((w, h)) if (480.0..=16000.0).contains(&w) && (160.0..=16000.0).contains(&h) => flags.window = Some([w, h]),
+                _ => flags.unrecognised.push(arg.to_owned()),
             },
             ("--mock-fault", Some(v)) => match v {
                 "dark" => flags.mock_fault = Some(MockFault::Dark),
@@ -226,6 +235,14 @@ mod tests {
         assert_eq!(parse(["--weather-state=snow"]).weather_state, Some(5));
         assert_eq!(parse(["--weather-state=hail"]).unrecognised, ["--weather-state=hail"]);
         assert_eq!(parse(["--weather-state"]).unrecognised, ["--weather-state"]);
+    }
+
+    #[test]
+    fn window_size_in_points() {
+        assert_eq!(parse(["--window=3000x600"]).window, Some([3000.0, 600.0]));
+        assert_eq!(parse(["--window=100x100"]).unrecognised, ["--window=100x100"]);
+        assert_eq!(parse(["--window=wall"]).unrecognised, ["--window=wall"]);
+        assert_eq!(parse(["beam"]).window, None);
     }
 
     #[test]

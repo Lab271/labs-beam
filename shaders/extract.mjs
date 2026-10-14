@@ -59,6 +59,37 @@ for (const name of SAVERS) {
   }
 }
 
+// Savers whose JS draws its own passes (issue #10): their shaders are module
+// constants, written out as complete programs, and the orchestration around
+// them is rewritten in Rust (voronoi.rs, metaballs.rs, starfield.rs,
+// reaction_diffusion.rs). Same evaluation as Weather -- the templates
+// interpolate module constants such as MAX_BLOBS and Z_SPAN, so they are
+// evaluated, never regex-substituted.
+const PROGRAMS = {
+  'voronoi': { FRAG: 'voronoi.frag' },
+  'metaballs': { FRAG: 'metaballs.frag' },
+  'starfield': { NEBULA_FRAG: 'starfield-nebula.frag', STAR_VERT: 'starfield-star.vert', STAR_FRAG: 'starfield-star.frag' },
+  'reaction-diffusion': { PARAM_FRAG: 'reaction-diffusion-param.frag', SIM_FRAG: 'reaction-diffusion-sim.frag', DISPLAY_FRAG: 'reaction-diffusion-display.frag' },
+}
+for (const [saver, consts] of Object.entries(PROGRAMS)) {
+  const src = readFileSync(join(savers, `${saver}.js`), 'utf8')
+  const body = src
+    .replace(/^import[\s\S]*?from '[^']+'$/gm, '')
+    .replace(/^export default[\s\S]*$/m, '')
+    .replace(/^export /gm, '')
+  const names = Object.keys(consts)
+  const shaders = new Function('GLSL', `${body}\nreturn { ${names.join(', ')} }`)(GLSL)
+  for (const name of names) {
+    const glsl = shaders[name]
+    const header = '#version 300 es\nprecision highp float;'
+    if (typeof glsl !== 'string' || !glsl.startsWith(header)) throw new Error(`${saver} ${name}: unexpected header`)
+    writeFileSync(join(here, consts[name]),
+      `// GENERATED from labs-input-viewer's ${saver}.js ${name} by extract.mjs -- do not edit.\n` +
+      glsl.replace(header, '#version 330 core') + '\n')
+    console.log(`${consts[name]}: ${glsl.split('\n').length} lines`)
+  }
+}
+
 // The post-FX passes are module-private constants, so they are pulled out of
 // the source text rather than imported.
 const post = readFileSync(join(savers, 'post-fx.js'), 'utf8')
