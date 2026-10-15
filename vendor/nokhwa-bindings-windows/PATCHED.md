@@ -36,7 +36,10 @@ allocation that size is ~4,000 pages the OS maps and zeroes, per copy.
 4. **`raw_bytes` lends the locked buffer.** It returns `Cow::Borrowed` over
    the locked `IMFMediaBuffer` and keeps it locked in the device until the
    next `raw_bytes`, `stop_stream` or drop. The `Cow`'s borrow of `&mut self`
-   means no caller can hold the slice past the unlock. Beam calls
+   means no caller can hold the slice past the unlock. The `IMFSample` is
+   held too, and released after the unlock: a pipeline that recycles
+   samples through a tracked-sample pool may refill the buffer as soon as
+   the sample's last reference goes, under a slice still being read. Beam calls
    `frame_raw()` and copies once, into a pooled buffer
    (`src/frame_pool.rs`). `frame()` still works: it copies, as before.
 5. **2D buffers are locked with `Lock2D`** when their rows are packed (pitch

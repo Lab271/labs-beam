@@ -263,6 +263,11 @@ impl GpuTexture {
                 let dst = gl.map_buffer_range(glow::PIXEL_UNPACK_BUFFER, 0, len as i32, glow::MAP_WRITE_BIT | glow::MAP_INVALIDATE_BUFFER_BIT);
                 if !dst.is_null() {
                     std::ptr::copy_nonoverlapping(yuyv.as_ptr(), dst, len);
+                    // glUnmapBuffer returns GL_FALSE if the store was lost
+                    // while mapped (a display mode change, say), but glow
+                    // drops that value and its raw function table is
+                    // private, so it cannot be checked here. The cost is at
+                    // most one bad frame: the next one is written afresh.
                     gl.unmap_buffer(glow::PIXEL_UNPACK_BUFFER);
                     gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, wi / 2, hi, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::BufferOffset(0));
                     uploaded = true;

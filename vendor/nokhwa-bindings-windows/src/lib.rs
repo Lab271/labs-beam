@@ -445,8 +445,19 @@ pub mod wmf {
         stream_epoch: Option<Duration>,
         /// PATCHED (Beam): the buffer the last `raw_bytes` slice points into,
         /// locked until the next call (or stop/drop) so the slice can borrow
-        /// it instead of being copied into a fresh `Vec`.
-        held: Option<LockedBuffer>,
+        /// it instead of being copied into a fresh `Vec`, and its sample.
+        held: Option<Held>,
+    }
+
+    /// PATCHED (Beam): a lent frame. The sample is kept alive with its
+    /// locked buffer: capture pipelines recycle samples through tracked
+    /// sample pools, and once the sample's last reference goes its buffer
+    /// can be refilled with the next frame while the caller still reads the
+    /// slice. Fields drop in declaration order, so `Unlock` runs before the
+    /// sample is released.
+    struct Held {
+        _lock: LockedBuffer,
+        _sample: IMFSample,
     }
 
     /// PATCHED (Beam): a locked media buffer, unlocked on drop.
@@ -1286,7 +1297,7 @@ pub mod wmf {
             // so the one copy is the caller's, into memory it reuses.
             let height = self.device_format.resolution().height_y;
             let (locked, start, len) = unsafe { LockedBuffer::lock(buffer, height)? };
-            self.held = Some(locked);
+            self.held = Some(Held { _lock: locked, _sample: imf_sample });
             let data = unsafe { from_raw_parts(start, len) };
             Ok((Cow::Borrowed(data), capture_ts))
         }
