@@ -970,3 +970,29 @@ fn reads_scene_names_for_the_dropdowns_and_nothing_when_disabled() {
     assert_eq!(off.sync.read_catalogue(), None);
     assert!(off.relay().calls.is_empty());
 }
+
+// ================================================ release when switched off
+
+/// Switching Art-Net off (the Enable box, or developer mode) while a saver
+/// is up: the app sends Release *before* the disabling Config. After it the
+/// client is no longer live and release posts nothing, which left the room
+/// on the saver's last colour.
+#[test]
+fn restores_the_room_when_released_before_it_is_disabled() {
+    let mut h = H::new(Relay::with_status(default_status()), config());
+    h.sync.activate("a");
+    h.clear();
+    h.sync.release();
+    h.sync.set_config(with(|c| c.enabled = false));
+    assert!(!h.relay().posts().is_empty(), "release while live restores the snapshot");
+}
+
+#[test]
+fn a_release_after_the_disabling_config_posts_nothing() {
+    let mut h = H::new(Relay::with_status(default_status()), config());
+    h.sync.activate("a");
+    h.clear();
+    h.sync.set_config(with(|c| c.enabled = false));
+    h.sync.release();
+    assert!(h.relay().posts().is_empty());
+}

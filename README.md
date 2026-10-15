@@ -16,6 +16,7 @@ cargo run --release -- --mock=2 --no-signal   # split-flap board
 cargo run --release -- --mock=1 --no-signal --screensaver-delay=0 --screensaver=plasma
 cargo run --release                           # real capture devices (nokhwa)
 cargo run --release -- --test-pattern --hud   # two 4K60 inputs, frame-rate overlay
+cargo run --release -- --mock=2 --developer     # developer mode for this run: gated features (Art-Net) appear
 cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail)
 cargo test
 cargo run --release --example capture_rate -- --list   # how fast do the cards deliver?
@@ -42,7 +43,8 @@ beside a real copy.
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
 | Audio paired with its card, per-half volume | `audio.rs`, `audio/` | `startVideoStream` |
 | Output volume sets the OS master volume (WASAPI, CoreAudio) | `os_volume.rs` | `set-system-volume` |
-| Art-Net lighting following the screensaver | `artnet/` | `artnet-sync.js` |
+| Art-Net lighting following the screensaver (developer mode) | `artnet/`, `developer.rs` | `artnet-sync.js` |
+| Developer mode: gated features hidden and inert until on (`beamDeveloperMode`, Settings > Developer, or `--developer`) | `developer.rs` | new |
 | Remote keyboard (presenter's PgUp/PgDn) | `remote_key.rs` | `remote-key-send` |
 | Interruptible transitions, reduced motion | `transition.rs` | `renderer.js` |
 | Silent auto-update, single instance, display kept awake | `update.rs`, `single_instance.rs` | electron-updater |
@@ -126,7 +128,7 @@ Every `BEAM_*` variable there is. The review ones are read only when
 |---|---|
 | `BEAM_SCREENSHOT=PATH` | Render, save a PNG of the window to PATH, quit. A review run: settings are neither read nor written, there is no single-instance lock, no updater and no audio engine, and the OS volume is simulated. |
 | `BEAM_SCREENSHOT_AFTER=MS` | Delay before the capture; default 2500. |
-| `BEAM_OPEN=...` | Pins a panel open, since there is no pointer to hover with: `dropdown`, `legend`, `settings` (Inputs), `settings:layout`, `settings:remote`, `settings:screensavers`, `settings:artnet`. Any other `settings:...` opens Inputs. |
+| `BEAM_OPEN=...` | Pins a panel open, since there is no pointer to hover with: `dropdown`, `legend`, `settings` (Inputs), `settings:layout`, `settings:remote`, `settings:screensavers`, `settings:developer`, `settings:artnet` (Inputs unless developer mode is on, as with `--developer`). Any other `settings:...` opens Inputs. |
 | `BEAM_CAPTURE_REFERENCE=MS` | MS after start, captures a no-signal reference of the left half's input, to check detection end to end with `--mock`. Set `BEAM_SCREENSHOT_AFTER` later than this. |
 | `BEAM_ORPHANED_REFERENCES=1` | Any value. Seeds two reference sets for devices that are not connected, to show Settings > Inputs' orphan section. |
 | `BEAM_PBO=0` | Any run, no `BEAM_SCREENSHOT` needed: upload YUY2 without a pixel buffer object, to compare (`src/gpu_video.rs`). |

@@ -130,6 +130,15 @@ pub struct Settings {
     /// `{ "<Saver Display Name>": "reactive"|"off"|"spatial"|"scene:x"|"effect:x" }`.
     #[serde(deserialize_with = "lenient")]
     pub artnet_scene_by_saver: Map<String, Value>,
+    /// Developer mode (#39, ADR 0041): features still being proven on the
+    /// wall -- see `developer::GATED` -- are hidden and inert without it.
+    /// `beamDeveloperMode`, not Electron's proposed `developerMode`: Beam
+    /// imports Electron's file, and a future Electron `developerMode: false`
+    /// would otherwise block the migration below and silently switch the
+    /// wall's Art-Net off. `None` means "never decided", which is what lets
+    /// `migrate_developer_mode` tell an old file from a deliberate Off.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub beam_developer_mode: Option<bool>,
     pub border_width: f32,
     /// Each half's volume, 0..1 (ADR 0010). It belongs to the half, not the
     /// input, "so it stays put when you switch inputs". Electron's keys and
@@ -177,6 +186,7 @@ impl Default for Settings {
             artnet_max_brightness: crate::artnet::DEFAULT_MAX_BRIGHTNESS,
             artnet_spot_depth: crate::artnet::DEFAULT_SPOT_DEPTH,
             artnet_scene_by_saver: Map::new(),
+            beam_developer_mode: None,
             border_width: 0.0,
             left_volume: 1.0,
             right_volume: 1.0,
@@ -235,6 +245,26 @@ impl Settings {
         self.artnet_max_brightness = unit(self.artnet_max_brightness, crate::artnet::DEFAULT_MAX_BRIGHTNESS);
         self.artnet_spot_depth = unit(self.artnet_spot_depth, crate::artnet::DEFAULT_SPOT_DEPTH);
         self.logo_width = self.logo_width.filter(|w| w.is_finite()).map(|w| w.clamp(*LOGO_WIDTH_RANGE.start(), *LOGO_WIDTH_RANGE.end()));
+    }
+}
+
+impl Settings {
+    /// Whether the developer toggle is on in the file; `--developer` is
+    /// added on top of this by the app.
+    pub fn developer_mode(&self) -> bool {
+        self.beam_developer_mode.unwrap_or(false)
+    }
+
+    /// The one-off for #39. Art-Net was configured before it was gated, and
+    /// the wall has it enabled: a file that never decided keeps whatever
+    /// Art-Net was doing, so the update does not switch the lights off.
+    /// An explicit choice is never touched. True if the file changed.
+    pub fn migrate_developer_mode(&mut self) -> bool {
+        if self.beam_developer_mode.is_some() {
+            return false;
+        }
+        self.beam_developer_mode = Some(self.artnet_enabled);
+        true
     }
 }
 
@@ -324,11 +354,20 @@ impl Store {
     /// `enabled: false` (mock mode) loads nothing and never writes: one mock run
     /// must not persist `mock-input-N` as the wall's real selection.
     pub fn open(enabled: bool) -> (Settings, Self) {
-        let path = default_path().filter(|_| enabled);
+        if !enabled {
+            return Self::open_at(None, None);
+        }
+        Self::open_at(default_path(), electron_path().as_deref())
+    }
+
+    /// `open` with the paths given, so the update path can be tested against
+    /// real files. `None` loads nothing and never writes -- and never
+    /// migrates: a test run has no file to migrate.
+    pub(crate) fn open_at(path: Option<PathBuf>, electron: Option<&Path>) -> (Settings, Self) {
         let Some(p) = &path else {
             return (Settings::default(), Self { path: None, dirty_since: None });
         };
-        let (settings, origin) = load_from(p, electron_path().as_deref());
+        let (mut settings, origin) = load_from(p, electron);
         match &origin {
             Origin::Own => log_info!("[Settings] loaded {}", p.display()),
             Origin::ImportedFromElectron(from) => log_info!("[Settings] imported layout from {}", from.display()),
@@ -337,9 +376,21 @@ impl Store {
                 log_warn!("[Settings] {} did not parse ({error}); moved to {}", p.display(), backup.display())
             }
         }
+        // Only a file that carried real Art-Net settings can be migrated.
+        // Defaults and a recovered (corrupt) file leave it undecided: writing
+        // an explicit Off there would destroy the "absent" signal.
+        let migrated = matches!(origin, Origin::Own | Origin::ImportedFromElectron(_)) && settings.migrate_developer_mode();
+        if migrated {
+            log_info!(
+                "[Settings] developer mode recorded as {}: Art-Net was {} before it was gated behind it (#39)",
+                if settings.developer_mode() { "on" } else { "off" },
+                if settings.artnet_enabled { "enabled" } else { "not enabled" },
+            );
+        }
         let mut store = Self { path, dirty_since: None };
-        // An import is written straight away, so it happens exactly once.
-        if !matches!(origin, Origin::Own) {
+        // An import, or a migration, is written straight away, so it happens
+        // exactly once.
+        if !matches!(origin, Origin::Own) || migrated {
             store.write(&settings);
         }
         (settings, store)
@@ -585,5 +636,107 @@ mod tests {
         let Origin::Recovered { backup, .. } = origin else { panic!("{origin:?}") };
         assert_eq!(std::fs::read_to_string(backup).unwrap(), "{ not json");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn developer_mode_is_off_by_default_and_round_trips() {
+        let s = Settings::default();
+        assert!(!s.developer_mode());
+        assert_eq!(s.beam_developer_mode, None);
+        // Undecided stays out of the file, so the migration can see it.
+        assert!(serde_json::to_value(&s).unwrap().get("beamDeveloperMode").is_none());
+        let on = Settings { beam_developer_mode: Some(true), ..Settings::default() };
+        let back = parse(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(back.developer_mode());
+        assert_eq!(serde_json::to_value(&back).unwrap()["beamDeveloperMode"], true);
+        // A mistyped value is "undecided", not a corrupt file.
+        let bad = parse(r#"{ "beamDeveloperMode": "yes", "centerGap": 90 }"#).unwrap();
+        assert_eq!(bad.beam_developer_mode, None);
+        assert_eq!(bad.center_gap, 90.0);
+    }
+
+    #[test]
+    fn migration_keeps_art_net_on_where_it_was_enabled() {
+        let mut s = parse(r#"{ "artnetEnabled": true, "artnetUrl": "http://relay.local" }"#).unwrap();
+        assert!(s.migrate_developer_mode());
+        assert_eq!(s.beam_developer_mode, Some(true));
+        assert!(!s.migrate_developer_mode(), "second time is a no-op");
+    }
+
+    #[test]
+    fn migration_records_off_where_art_net_was_off() {
+        let mut s = parse(r#"{ "centerGap": 90 }"#).unwrap();
+        assert!(s.migrate_developer_mode());
+        assert_eq!(s.beam_developer_mode, Some(false));
+    }
+
+    #[test]
+    fn migration_never_overrides_an_explicit_choice() {
+        let mut off = parse(r#"{ "artnetEnabled": true, "beamDeveloperMode": false }"#).unwrap();
+        assert!(!off.migrate_developer_mode());
+        assert_eq!(off.beam_developer_mode, Some(false));
+        let mut on = parse(r#"{ "artnetEnabled": false, "beamDeveloperMode": true }"#).unwrap();
+        assert!(!on.migrate_developer_mode());
+        assert_eq!(on.beam_developer_mode, Some(true));
+    }
+
+    /// The wall's update, end to end through real files: a settings.json
+    /// written before the gate existed, Art-Net on.
+    #[test]
+    fn the_wall_keeps_art_net_across_the_update() {
+        let dir = scratch("wall-update");
+        let own = dir.join("settings.json");
+        std::fs::write(&own, r#"{ "artnetEnabled": true, "artnetUrl": "http://relay.local" }"#).unwrap();
+
+        let (s, _store) = Store::open_at(Some(own.clone()), None);
+        assert!(s.developer_mode());
+        assert!(s.artnet_enabled);
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&own).unwrap()).unwrap();
+        assert_eq!(on_disk["beamDeveloperMode"], true, "the migration is written, once");
+        assert_eq!(on_disk["artnetEnabled"], true);
+
+        // The next start reads its own file: nothing to migrate.
+        let (again, store) = Store::open_at(Some(own.clone()), None);
+        assert!(again.developer_mode());
+        assert_eq!(again, s);
+        assert!(store.path().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_electron_import_brings_art_net_into_developer_mode() {
+        let dir = scratch("electron-art-net");
+        let (own, electron) = (dir.join("egui/settings.json"), dir.join("electron/settings.json"));
+        std::fs::create_dir_all(electron.parent().unwrap()).unwrap();
+        std::fs::write(&electron, ELECTRON).unwrap(); // artnetEnabled: true
+        let (s, _store) = Store::open_at(Some(own.clone()), Some(&electron));
+        assert!(s.developer_mode());
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&own).unwrap()).unwrap();
+        assert_eq!(on_disk["beamDeveloperMode"], true);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn defaults_and_a_recovered_file_stay_undecided() {
+        let dir = scratch("undecided");
+        let own = dir.join("settings.json");
+        let (s, _store) = Store::open_at(Some(own.clone()), None);
+        assert_eq!(s.beam_developer_mode, None);
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&own).unwrap()).unwrap();
+        assert!(on_disk.get("beamDeveloperMode").is_none());
+
+        std::fs::write(&own, "{ not json").unwrap();
+        let (s, _store) = Store::open_at(Some(own.clone()), None);
+        assert_eq!(s.beam_developer_mode, None);
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&own).unwrap()).unwrap();
+        assert!(on_disk.get("beamDeveloperMode").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_test_run_neither_migrates_nor_writes() {
+        let (s, store) = Store::open_at(None, None);
+        assert_eq!(s.beam_developer_mode, None);
+        assert!(store.path().is_none());
     }
 }

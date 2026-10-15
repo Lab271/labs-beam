@@ -16,6 +16,7 @@
 //! | `--weather-state=N\|LABEL` | Prototype only: Weather shows a canned reading from `weather_states.rs` -- by index, label, or a label prefix only one state has, such as `snow` -- instead of the live one, so rain, snow, fog and night can be reviewed. Electron does this with the preview's A key. |
 //! | `--window=WxH` | Prototype only: the window's starting size in points instead of 1500x500 -- to look at a saver at wall scale (`--window=3000x600` is 6000x1200 pixels on a Retina Mac). |
 //! | `--mock-fault=dark\|stall\|fail` | Prototype only: the last mock input goes dark, stalls after 10 s, or fails to open -- to watch the health policy reopen it. |
+//! | `--developer` | Prototype only: developer mode on for this run (`developer.rs` lists what it unlocks), whatever settings.json says and without writing it. Honoured on real runs too. `--artnet-url` implies it. |
 //! | `--fullscreen` / `--windowed` | Prototype only: start fullscreen and borderless, or in a window, whatever the build. An installed copy starts fullscreen with no flags (ADR 0004). |
 //! | `--artnet-url=URL` | Prototype only: Art-Net on, against URL, for this run. Honoured only where settings are never written (`--mock`, review runs), which is also where settings.json is not read -- so a test relay can never end up in the wall's file. |
 //!
@@ -48,6 +49,8 @@ pub struct Flags {
     /// Starting window size in points.
     pub window: Option<[f32; 2]>,
     pub artnet_url: Option<String>,
+    /// `--developer`, or implied by `--artnet-url`.
+    pub developer: bool,
     /// `Some(true)` for `--fullscreen`, `Some(false)` for `--windowed`.
     pub fullscreen: Option<bool>,
     pub unrecognised: Vec<String>,
@@ -67,6 +70,7 @@ impl Default for Flags {
             weather_state: None,
             window: None,
             artnet_url: None,
+            developer: false,
             fullscreen: None,
             unrecognised: Vec::new(),
         }
@@ -125,7 +129,12 @@ where
                 "fail" => flags.mock_fault = Some(MockFault::Fail),
                 _ => flags.unrecognised.push(arg.to_owned()),
             },
-            ("--artnet-url", Some(v)) if !v.is_empty() => flags.artnet_url = Some(v.to_owned()),
+            ("--artnet-url", Some(v)) if !v.is_empty() => {
+                flags.artnet_url = Some(v.to_owned());
+                // Art-Net is gated; a test relay is no use without it.
+                flags.developer = true;
+            }
+            ("--developer", None) => flags.developer = true,
             ("--fullscreen", None) => flags.fullscreen = Some(true),
             ("--windowed", None) => flags.fullscreen = Some(false),
             _ => flags.unrecognised.push(arg.to_owned()),
@@ -262,6 +271,19 @@ mod tests {
     fn artnet_url_is_taken_verbatim() {
         assert_eq!(parse(["--artnet-url=http://127.0.0.1:8765"]).artnet_url.as_deref(), Some("http://127.0.0.1:8765"));
         assert_eq!(parse(["--artnet-url="]).unrecognised, ["--artnet-url="]);
+    }
+
+    #[test]
+    fn developer_flag_parses() {
+        assert!(parse(["--developer"]).developer);
+        assert!(!parse(["--mock=2"]).developer);
+        assert_eq!(parse(["--developer=1"]).unrecognised, ["--developer=1"]);
+    }
+
+    #[test]
+    fn artnet_url_implies_developer() {
+        assert!(parse(["--artnet-url=http://127.0.0.1:8765"]).developer);
+        assert!(!parse(["--artnet-url="]).developer);
     }
 
     #[test]

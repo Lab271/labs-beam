@@ -83,5 +83,10 @@ no overlapping requests, no pending timers -- are noted, not ported):
   Electron only released. `--artnet-url=URL` turns Art-Net on for a mock or
   review run, which never writes settings.
 
+- Art-Net is gated behind developer mode (#39, `developer.rs`), because it is
+  not yet confirmed on the wall. `sync_artnet` applies the gate at runtime, so
+  a stale `artnetEnabled` is inert with developer mode off, and switching it
+  off releases the lights. The wall's file is migrated to developer mode on
+  once (ADR 0041). `--artnet-url` implies `--developer`.
 - Saver frame times on the wall are to be taken with Art-Net off and on (#43, with #6).
 - If the DVD Logo gains a GL version (#48), Art-Net reads it through the chain's observer; the painter path stays for the fallback.

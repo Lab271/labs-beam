@@ -47,4 +47,4 @@ dev-only flags (`--screensaver=NAME`, `--test-pattern`, `--hud`,
 `--mock-shape`, `--window`, `--mock-fault`, `--fullscreen`/`--windowed`,
 `--artnet-url`, `--weather-state`, ...); `flags.rs` lists them all.
 
-Test runs never read settings, so a settings-based developer mode needs test runs to imply it, or a `--developer` flag (#39).
+Test runs never read settings, so a settings-based developer mode cannot be on in one. Test runs do not imply it either: `--developer` (#39) turns developer mode on for one run, without writing it, and works on real runs too. `--artnet-url` implies it, since Art-Net is gated. Neither changes what counts as a test run, so they never make a run read or write settings.
