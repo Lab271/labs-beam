@@ -139,8 +139,10 @@ pub struct Settings {
     /// The OS master volume Beam last set from the Output slider, 0-100, as
     /// Electron's `systemVolume`: a record, never applied at startup -- the
     /// OS keeps its own level, and it is read from there (`os_volume.rs`).
-    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
-    pub system_volume: Option<u8>,
+    /// Kept as JSON: Beam only ever writes a whole percentage, and anything
+    /// else found in the file is written back as it was (ADR 0041).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_volume: Option<Value>,
     pub left_device_id: Option<String>,
     pub right_device_id: Option<String>,
     /// The input both halves start on. None: the first enabled one.
@@ -230,7 +232,6 @@ impl Settings {
         for v in [&mut self.left_volume, &mut self.right_volume] {
             *v = clamp(*v, &VOLUME_RANGE, 1.0);
         }
-        self.system_volume = self.system_volume.map(|v| v.min(100));
         self.artnet_max_brightness = unit(self.artnet_max_brightness, crate::artnet::DEFAULT_MAX_BRIGHTNESS);
         self.artnet_spot_depth = unit(self.artnet_spot_depth, crate::artnet::DEFAULT_SPOT_DEPTH);
         self.logo_width = self.logo_width.filter(|w| w.is_finite()).map(|w| w.clamp(*LOGO_WIDTH_RANGE.start(), *LOGO_WIDTH_RANGE.end()));
@@ -415,7 +416,7 @@ mod tests {
         assert_eq!(s.name_of("4f1c0e9a"), Some("Booth"));
         // rightVolume is absent: Electron's renderer default, full.
         assert_eq!((s.left_volume, s.right_volume), (0.5, 1.0));
-        assert_eq!(s.system_volume, Some(35));
+        assert_eq!(s.system_volume, Some(serde_json::json!(35)));
     }
 
     #[test]
@@ -423,12 +424,27 @@ mod tests {
         let mut s = parse(r#"{ "leftVolume": 7, "rightVolume": -1, "systemVolume": 35.5,
             "inputs": { "x": { "audioDevice": "2- game capture" } } }"#).unwrap();
         assert_eq!((s.left_volume, s.right_volume), (1.0, 0.0));
-        assert_eq!(s.system_volume, None, "not a whole percentage: dropped, not guessed");
+        assert_eq!(s.system_volume, Some(serde_json::json!(35.5)), "kept as found, ADR 0041");
         assert_eq!(s.inputs["x"].audio_device.as_deref(), Some("2- game capture"));
         s.input_mut("y");
         let back: Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back["inputs"]["x"]["audioDevice"], "2- game capture");
         assert!(back["inputs"]["y"].get("audioDevice").is_none(), "unset is not written");
+    }
+
+    #[test]
+    fn a_system_volume_beam_does_not_use_is_written_back_verbatim() {
+        for x in [serde_json::json!(35.5), serde_json::json!("loud"), serde_json::json!(-3), serde_json::json!(250), serde_json::json!({"x": 1})] {
+            let s = parse(&serde_json::json!({ "systemVolume": x }).to_string()).unwrap();
+            let back = serde_json::to_value(&s).unwrap();
+            assert_eq!(back["systemVolume"], x);
+        }
+    }
+
+    #[test]
+    fn no_system_volume_is_not_written() {
+        let back = serde_json::to_value(Settings::default()).unwrap();
+        assert!(back.get("systemVolume").is_none());
     }
 
     #[test]

@@ -23,6 +23,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Rect, pos2};
 use eframe::glow::{self, HasContext};
 
 use crate::filelog::{log_error, log_info};
+use crate::gl_saver;
 use crate::screensaver::Rng;
 use crate::shader_saver::{self, Bloom};
 use crate::weather_source::{self, Reading};
@@ -304,13 +305,25 @@ pub fn failed() -> bool {
 unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
     unsafe {
         let started = std::time::Instant::now();
-        let sky = shader_saver::compile(gl, shader_saver::VERTEX, SKY).map_err(|e| format!("sky: {e}"))?;
-        let drop = shader_saver::compile(gl, DROP_VERT, DROP_FRAG).map_err(|e| format!("precipitation: {e}"))?;
+        let [sky, drop] = gl_saver::all_or_none(
+            [
+                &|| { shader_saver::compile(gl, shader_saver::VERTEX, SKY) }.map_err(|e| format!("sky: {e}")),
+                &|| { shader_saver::compile(gl, DROP_VERT, DROP_FRAG) }.map_err(|e| format!("precipitation: {e}")),
+            ],
+            |p| gl.delete_program(p),
+        )?;
+        let free_programs = || {
+            gl.delete_program(sky);
+            gl.delete_program(drop);
+        };
         // glsl-lib.js createInstancedQuads: a unit quad as two triangles,
         // `aCorner` per vertex, instanced by gl_InstanceID.
         let corners: [f32; 12] = [-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5];
-        let quads = gl.create_vertex_array()?;
-        let vbo = gl.create_buffer()?;
+        let quads = gl.create_vertex_array().inspect_err(|_| free_programs())?;
+        let vbo = gl.create_buffer().inspect_err(|_| {
+            gl.delete_vertex_array(quads);
+            free_programs();
+        })?;
         gl.bind_vertex_array(Some(quads));
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(&corners), glow::STATIC_DRAW);

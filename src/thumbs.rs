@@ -54,7 +54,8 @@ pub fn cover(w: usize, h: usize, tw: usize, th: usize) -> (usize, usize, usize, 
 /// one, never a pass over the source.
 pub fn thumbnail(frame: &capture::Frame) -> egui::ColorImage {
     let (w, h) = (frame.width(), frame.height());
-    if w == 0 || h == 0 {
+    // A zero-size frame, or YUY2 bytes that do not cover it: black, never a panic.
+    if w == 0 || h == 0 || matches!(&frame.pixels, Pixels::Yuyv(b) if !crate::yuv::yuyv_fits(b.len(), w, h)) {
         return egui::ColorImage::new([THUMB_W, THUMB_H], vec![egui::Color32::BLACK; THUMB_W * THUMB_H]);
     }
     let (x0, y0, cw, ch) = cover(w, h, THUMB_W, THUMB_H);
@@ -267,6 +268,21 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_short_yuyv_buffer_gives_black_not_a_panic() {
+        let f = capture::Frame::yuyv_unchecked(64, 36, bytes::Bytes::from(vec![128u8; 64 * 36]));
+        let t = thumbnail(&f);
+        assert_eq!(t.size, [THUMB_W, THUMB_H]);
+        assert!(t.pixels.iter().all(|&p| p == egui::Color32::BLACK));
+    }
+
+    #[test]
+    fn an_odd_width_yuyv_frame_gives_black() {
+        let f = capture::Frame::yuyv_unchecked(63, 36, bytes::Bytes::from(vec![128u8; 63 * 36 * 2]));
+        let t = thumbnail(&f);
+        assert!(t.pixels.iter().all(|&p| p == egui::Color32::BLACK));
+    }
 
     struct Fake {
         stopped: Arc<AtomicBool>,

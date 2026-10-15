@@ -78,13 +78,35 @@ pub unsafe fn fullscreen(gl: &glow::Context, frag: &str, what: &str) -> Result<g
     unsafe { crate::shader_saver::compile(gl, crate::shader_saver::VERTEX, frag).map_err(|e| format!("{what}: {e}")) }
 }
 
+/// Run `steps` in order; if one fails, `free` the ones already built
+/// (newest first) and return its error. A saver that fails half-way
+/// through setup leaves nothing behind on the GL context.
+pub fn all_or_none<T: Copy, const N: usize>(
+    steps: [&dyn Fn() -> Result<T, String>; N],
+    free: impl Fn(T),
+) -> Result<[T; N], String> {
+    let mut built = Vec::with_capacity(N);
+    for step in steps {
+        match step() {
+            Ok(t) => built.push(t),
+            Err(e) => {
+                for t in built.into_iter().rev() {
+                    free(t);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(std::array::from_fn(|i| built[i]))
+}
+
 /// glsl-lib.js `createInstancedQuads`: a unit quad as two triangles,
 /// `aCorner` per vertex, for `draw_arrays_instanced(TRIANGLES, 0, 6, n)`.
 pub unsafe fn instanced_quads(gl: &glow::Context, prog: glow::Program) -> Result<glow::VertexArray, String> {
     unsafe {
         let corners: [f32; 12] = [-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5, 0.5];
         let vao = gl.create_vertex_array()?;
-        let vbo = gl.create_buffer()?;
+        let vbo = gl.create_buffer().inspect_err(|_| gl.delete_vertex_array(vao))?;
         gl.bind_vertex_array(Some(vao));
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(&corners), glow::STATIC_DRAW);
@@ -121,4 +143,40 @@ pub fn assert_generated(name: &str, src: &str) {
     assert!(src.contains("void main()"), "{name}");
     assert!(!src.contains("${"), "{name}: an unevaluated template");
     assert!(!src.contains("300 es"), "{name}: still GLSL ES");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::all_or_none;
+
+    #[test]
+    fn all_or_none_frees_what_was_built_when_a_step_fails() {
+        let freed = RefCell::new(Vec::new());
+        let ran_after = Cell::new(0);
+        let r = all_or_none(
+            [
+                &|| Ok(1),
+                &|| Ok(2),
+                &|| Err("third".to_string()),
+                &|| {
+                    ran_after.set(ran_after.get() + 1);
+                    Ok(4)
+                },
+            ],
+            |t| freed.borrow_mut().push(t),
+        );
+        assert_eq!(r, Err("third".to_string()));
+        assert_eq!(*freed.borrow(), vec![2, 1]);
+        assert_eq!(ran_after.get(), 0, "later steps never ran");
+    }
+
+    #[test]
+    fn all_or_none_frees_nothing_on_success() {
+        let freed = RefCell::new(Vec::new());
+        let r = all_or_none([&|| Ok(1), &|| Ok(2), &|| Ok(3)], |t| freed.borrow_mut().push(t));
+        assert_eq!(r, Ok([1, 2, 3]));
+        assert!(freed.borrow().is_empty());
+    }
 }

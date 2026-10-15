@@ -142,6 +142,10 @@ pub fn thumbnail(frame: &Frame) -> Image {
     let (fw, fh) = (frame.width(), frame.height());
     let (w, h) = (DETECT_W.min(fw), DETECT_H.min(fh));
     let mut rgba = vec![0u8; w * h * 4];
+    // YUY2 bytes that do not cover the frame: a blank image, which never matches a live picture.
+    if matches!(&frame.pixels, Pixels::Yuyv(b) if !crate::yuv::yuyv_fits(b.len(), fw, fh)) {
+        return Image { w, h, rgba };
+    }
     for y in 0..h {
         let sy = (y * fh / h.max(1)).min(fh.saturating_sub(1));
         for x in 0..w {
@@ -344,6 +348,13 @@ impl Detector {
 mod tests {
     //! Ported from test/detection.test.js where the logic exists here.
     use super::*;
+
+    #[test]
+    fn a_short_yuyv_frame_gives_a_blank_reference() {
+        let f = Frame::yuyv_unchecked(64, 36, bytes::Bytes::from(vec![128u8; 64 * 36]));
+        let t = thumbnail(&f);
+        assert!(t.rgba.iter().all(|&b| b == 0));
+    }
 
     fn solid(w: usize, h: usize, rgb: [u8; 3]) -> Image {
         Image { w, h, rgba: (0..w * h).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect() }

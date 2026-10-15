@@ -117,6 +117,12 @@ pub fn rgba_row_to_yuyv(rgba_row: &[u8], x0: usize, x1: usize, out_row: &mut [u8
     }
 }
 
+/// Whether `len` bytes hold a whole `w`x`h` YUY2 frame. YUY2 pairs pixels,
+/// so an odd width cannot be indexed safely at its last pixel.
+pub fn yuyv_fits(len: usize, w: usize, h: usize) -> bool {
+    w >= 2 && w.is_multiple_of(2) && len >= w * h * 2
+}
+
 /// A grey RGBA thumbnail from the Y bytes alone, in full range (0..255) so
 /// the health check's thresholds mean the same as for an RGBA frame.
 /// Box-averaged like `health::thumbnail`, 4x4 samples per cell.

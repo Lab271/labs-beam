@@ -81,9 +81,17 @@ static GPU: Lazy<Gpu> = Lazy::new("Starfield Warp");
 
 unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
     unsafe {
-        let nebula = gl_saver::fullscreen(gl, NEBULA, "nebula")?;
-        let star = shader_saver::compile(gl, STAR_VERT, STAR_FRAG).map_err(|e| format!("stars: {e}"))?;
-        let quads = gl_saver::instanced_quads(gl, star)?;
+        let [nebula, star] = gl_saver::all_or_none(
+            [
+                &|| { gl_saver::fullscreen(gl, NEBULA, "nebula") },
+                &|| { shader_saver::compile(gl, STAR_VERT, STAR_FRAG) }.map_err(|e| format!("stars: {e}")),
+            ],
+            |p| gl.delete_program(p),
+        )?;
+        let quads = gl_saver::instanced_quads(gl, star).inspect_err(|_| {
+            gl.delete_program(nebula);
+            gl.delete_program(star);
+        })?;
         Ok(Gpu { nebula, star, quads })
     }
 }

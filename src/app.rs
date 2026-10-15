@@ -102,6 +102,12 @@ fn choose_sides(devices: &[Device], s: &Settings, current: &[Option<String>; 2],
     [left, right]
 }
 
+/// Real cameras and microphones: never in mock runs, and never in a review
+/// run (BEAM_SCREENSHOT), which must not raise a permission prompt.
+fn real_capture(mock: Option<usize>, review: bool) -> bool {
+    mock.is_none() && !review
+}
+
 /// Dual view: left half, logo divider, right half. The halves share what the
 /// gap leaves, like the flex layout around `#center-divider`.
 pub(crate) fn dual_rects(rect: Rect, gap: f32) -> (Rect, Rect, Rect) {
@@ -487,7 +493,7 @@ impl Beam {
         }
         if let Some(n) = app.flags.mock {
             app.set_devices(capture::mock_devices(n, app.flags.test_pattern, app.flags.mock_fault, app.flags.mock_shape));
-        } else {
+        } else if real_capture(app.flags.mock, app.review.is_some()) {
             let (tx, rx) = mpsc::channel();
             let ctx = cc.egui_ctx.clone();
             app.device_rx = Some(rx);
@@ -507,6 +513,8 @@ impl Beam {
                 let _ = tx.send(capture::camera_devices());
                 ctx.request_repaint();
             });
+        } else {
+            log_info!("[Review] no --mock: no capture devices, so no camera or microphone prompt");
         }
         app
     }
@@ -533,7 +541,7 @@ impl Beam {
             self.set_devices(list);
         }
         // Hot-plug: re-enumerate off the UI thread now and then.
-        if self.flags.mock.is_none() && Instant::now() >= self.next_device_poll {
+        if real_capture(self.flags.mock, self.review.is_some()) && Instant::now() >= self.next_device_poll {
             self.next_device_poll = Instant::now() + DEVICE_POLL;
             let (tx, rx) = mpsc::channel();
             self.device_rx = Some(rx);
@@ -889,7 +897,7 @@ impl Beam {
     /// As in Electron: forced, no input, a missing or disabled device, or a
     /// device that cannot be opened. **Not** a dark, stalled or frameless
     /// stream -- those are reopened by the health policy and stay black
-    /// meanwhile; only reference detection (ADR 0014, not ported) turns a
+    /// meanwhile; only reference detection (ADR 0014, `detect_references`) turns a
     /// live-but-dark card into the board.
     fn side_no_signal(&self, i: usize) -> bool {
         if self.flags.no_signal {
@@ -1441,7 +1449,7 @@ impl Beam {
         // Electron's systemVolume records what was last set, only when it
         // was the OS's volume that changed.
         if output != shown_output && self.master.set(output) {
-            self.settings.system_volume = Some(os_volume::as_percent(output));
+            self.settings.system_volume = Some(os_volume::as_percent(output).into());
         }
         self.unmute_to = unmute_to;
         if open_settings {
@@ -1937,6 +1945,14 @@ impl eframe::App for Beam {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn review_runs_never_touch_real_capture() {
+        assert!(super::real_capture(None, false), "the wall");
+        assert!(!super::real_capture(None, true), "BEAM_SCREENSHOT without --mock");
+        assert!(!super::real_capture(Some(2), false));
+        assert!(!super::real_capture(Some(2), true));
+    }
+
     #[test]
     fn hud_puts_timing_on_a_second_line_for_every_input() {
         let mut r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 0, delay_ms: 1.0, upload_ms: None, gpu_ms: None };
