@@ -42,8 +42,19 @@ and `force_release` could rescue a `none` but never raise the level: shipping
 commits since the last `v*` tag (before the move to this repo: only commits
 touching `input_viewer_egui/`, since the last `egui-v*` tag); an
 explicit `bump` input; a no-bump run fails loudly rather than building and
-discarding. With fewer runtime security updates in a native binary the
-Dependabot gap matters less, but `chore(deps)` on a Cargo dependency with a
-security fix still needs a manual patch release.
+discarding.
 
-Beam's bump regex has the same gap as Electron: `chore(deps)` gives `none` and the run fails loudly. Settle it with the Dependabot commit prefix or the regex (#44).
+**Settled 2026-10 (#44).** Beam's bump regex had the same gap as Electron:
+a `chore(deps)` commit gives `none` and the run fails loudly.
+`.github/dependabot.yml` closes it with the commit prefix, and the regex is
+unchanged:
+
+- Cargo updates are committed as `fix(deps)`, a patch release. Security
+  updates read `fix(deps): [security] bump ...`, which matches too.
+- GitHub Actions updates are committed as `chore(deps)`: no release, since a
+  workflow change ships nothing.
+- Dependabot cannot give Cargo dev-dependencies their own prefix
+  (`prefix-development` is not supported for cargo), and Beam has none: the
+  only non-runtime crate is the build-dependency `winresource`, which embeds
+  the exe's Windows resources.
+- A dependency commit written by hand should use `fix(deps):` too.

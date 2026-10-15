@@ -36,7 +36,11 @@
 
 **Keep.** Prototype: actions SHA-pinned (including `actions/setup-dotnet`);
 SPDX headers on every `.rs` file; `license = "Apache-2.0"` in `Cargo.toml`;
-crates from crates.io. Missing: the `cargo` ecosystem in `dependabot.yml`,
-and `cargo-deny` or `cargo-audit` in CI.
+crates from crates.io. Done: `.github/dependabot.yml` with `cargo` and
+`github-actions`, weekly, 7-day cooldown, minor and patch grouped, `velopack`
+and the vendored nokhwa bindings excluded. Missing: `cargo-deny` or
+`cargo-audit` in CI.
 
-When `dependabot.yml` for cargo is added, set `commit-message.prefix` so runtime updates bump a release (#44).
+The commit prefixes make Cargo updates (`fix(deps)`) bump a patch release and
+Actions updates (`chore(deps)`) bump none; see
+[0045](0045-release-by-hand-bump-from-commits.md) (#44).
