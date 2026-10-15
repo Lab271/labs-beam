@@ -311,35 +311,58 @@ fn run_mock(n: usize, fault: Option<MockFault>, shape: Option<f64>, shared: &Sha
 
 /// `--test-pattern`: frames on an absolute schedule, so the rate is exactly
 /// `fps` on average rather than drifting by the time each frame takes to draw.
-/// A frame that cannot be drawn in time is skipped, not queued, the way a
-/// capture card drops rather than buffers -- and logged, because then the
-/// *source* is the bottleneck and the renderer's numbers mean nothing.
+/// Each frame is made ahead and published at its due time, as a card delivers
+/// on its clock. A frame that cannot be made in time is skipped, not queued,
+/// the way a capture card drops rather than buffers -- and logged, because
+/// then the *source* is the bottleneck and the renderer's numbers mean
+/// nothing.
+///
+/// Every 120 frames a line says where a frame's time went: making it, waking
+/// late from the sleep until its due time, publishing it (#9).
 fn run_test_pattern(n: usize, f: PatternFormat, shared: &Shared, stop: &AtomicBool, ctx: &egui::Context) {
-    let mut source = crate::testpattern::YuyvSource::new(crate::testpattern::Pattern::new(f.width, f.height, f.fps, n));
+    use crate::testpattern::{YuyvSource, Pattern, next_frame, log_skips};
+    let mut source = YuyvSource::new(Pattern::new(f.width, f.height, f.fps, n));
+    let mut pool = crate::frame_pool::FramePool::new();
     let period = Duration::from_secs_f64(1.0 / f.fps.max(1) as f64);
     let start = Instant::now();
-    let mut late = 0u64;
+    let (mut late, mut logged) = (0u64, 0u64);
     let mut frame = 0u64;
+    let (mut making, mut oversleep, mut publishing, mut count) = (Duration::ZERO, Duration::ZERO, Duration::ZERO, 0u32);
+    let mut window = Instant::now();
     while !stop.load(Ordering::Relaxed) {
+        let t0 = Instant::now();
         // YUY2, as the wall's cards deliver at 4K, so the test exercises the
-        // same GPU conversion path a real input takes.
-        let yuyv = source.frame(frame);
+        // same GPU conversion path a real input takes. Into a buffer an
+        // earlier frame used, once the UI has let go of it.
+        let (mut buf, fresh) = pool.take_reusable(source.frame_len());
+        source.frame_into(frame, &mut buf, fresh);
+        let t1 = Instant::now();
+        let due = start + period.mul_f64(frame as f64);
+        if t1 < due {
+            std::thread::sleep(due - t1);
+        }
+        let t2 = Instant::now();
         // seq starts at 1 like every other source; the pattern counts from 0.
-        publish(shared, Frame::new_yuyv(f.width, f.height, bytes::Bytes::from(yuyv), frame + 1), ctx);
-        let next = frame + 1;
-        let due = start + period.mul_f64(next as f64);
-        let now = Instant::now();
-        if now < due {
-            std::thread::sleep(due - now);
-            frame = next;
-        } else {
-            // Behind: jump to the frame that is due now.
-            let behind = ((now - start).as_secs_f64() / period.as_secs_f64()) as u64;
-            late += behind.saturating_sub(next);
-            frame = behind.max(next);
-            if late > 0 && late.is_power_of_two() {
-                log_warn!("[TestPattern] input {n}: source fell behind, {late} frames skipped so far");
-            }
+        publish(shared, Frame::new_yuyv(f.width, f.height, pool.share(buf), frame + 1), ctx);
+        let t3 = Instant::now();
+        making += t1 - t0;
+        oversleep += t2.saturating_duration_since(due.max(t1));
+        publishing += t3 - t2;
+        count += 1;
+
+        let (next, skipped) = next_frame(frame, t3.saturating_duration_since(start), period);
+        late += skipped;
+        frame = next;
+        if log_skips(late, logged) {
+            log_warn!("[TestPattern] input {n}: source fell behind, {late} frames skipped so far");
+            logged = late;
+        }
+        if count == 120 {
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0 / f64::from(count);
+            log_info!("[TestPattern] input {n}: {:.1} fps published; per frame {:.2} ms making, {:.2} ms waking late, {:.2} ms publishing; {late} skipped in total, {} buffers",
+                f64::from(count) / window.elapsed().as_secs_f64(), ms(making), ms(oversleep), ms(publishing), pool.allocated);
+            (making, oversleep, publishing, count) = (Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
+            window = Instant::now();
         }
     }
 }

@@ -14,8 +14,8 @@
 //! | 1px line pairs and checkerboards | Scaling quality: a 4K frame on a smaller half is downscaled, and these turn to grey (good) or to moiré (aliasing). |
 //! | Grey and RGB ramps | Banding and gamma. |
 //!
-//! The static parts are drawn once; a frame copies them and draws only what
-//! moves, which is what keeps 3840x2160 at 60 fps within one core.
+//! The static parts are drawn once; a frame redraws and converts only what
+//! moves, in horizontal bands across a few cores, into a reused buffer.
 
 use eframe::egui::Color32;
 
@@ -61,35 +61,119 @@ impl Layout {
 /// each frame redraws and converts only the rectangles that move. Converting
 /// the whole frame every time capped the source at ~33 fps on the wall's
 /// Threadripper (2026-10-13), and the HUD's "shown" followed it down.
+///
+/// A frame is written into a buffer the caller passes in, usually one that
+/// held an earlier frame of this source: outside the moving rectangles it is
+/// already the background, so only they are written. Each frame used to start
+/// as a fresh 16.6 MB copy of the background (#9).
+///
+/// The work is split into horizontal bands, one thread each, spawned once
+/// per frame: each band restores, redraws and converts its own rows. It used
+/// to be one scoped spawn per rectangle per core -- up to 32 thread spawns a
+/// frame per input.
 pub struct YuyvSource {
     pattern: Pattern,
     /// RGBA scratch, kept equal to the background outside the moving rects.
     scratch: Vec<Color32>,
     background_yuyv: Vec<u8>,
+    /// Row ranges covering the frame top to bottom, with about the same
+    /// number of moving pixels in each.
+    bands: Vec<(usize, usize)>,
 }
 
 impl YuyvSource {
     pub fn new(pattern: Pattern) -> Self {
         let background_yuyv = crate::yuv::rgba_to_yuyv(bytemuck::cast_slice(&pattern.background), pattern.w, pattern.h);
-        Self { scratch: pattern.background.clone(), pattern, background_yuyv }
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(MAX_BANDS);
+        let bands = bands(&pattern.moving_rects(), pattern.h, threads);
+        Self { scratch: pattern.background.clone(), pattern, background_yuyv, bands }
     }
 
-    pub fn frame(&mut self, n: u64) -> Vec<u8> {
+    /// Bytes in one frame.
+    pub fn frame_len(&self) -> usize {
+        self.pattern.w * self.pattern.h * 2
+    }
+
+    /// Frame `n` into `out`. `fresh`: `out` does not hold an earlier frame
+    /// of this source (a new buffer), so it gets the whole background first.
+    pub fn frame_into(&mut self, n: u64, out: &mut [u8], fresh: bool) {
         let p = &self.pattern;
         let w = p.w;
         let rects = p.moving_rects();
-        for &(x0, y0, x1, y1) in &rects {
-            for y in y0..y1 {
-                self.scratch[y * w + x0..y * w + x1].copy_from_slice(&p.background[y * w + x0..y * w + x1]);
+        let background = &self.background_yuyv;
+        let mut scratch_rest = &mut self.scratch[..];
+        let mut out_rest = &mut out[..w * p.h * 2];
+        let mut jobs = Vec::with_capacity(self.bands.len());
+        for &(b0, b1) in &self.bands {
+            let (scratch, s_tail) = std::mem::take(&mut scratch_rest).split_at_mut((b1 - b0) * w);
+            let (yuyv, o_tail) = std::mem::take(&mut out_rest).split_at_mut((b1 - b0) * w * 2);
+            scratch_rest = s_tail;
+            out_rest = o_tail;
+            jobs.push((b0, b1, scratch, yuyv));
+        }
+        let band = |(b0, b1, scratch, yuyv): (usize, usize, &mut [Color32], &mut [u8])| {
+            if fresh {
+                yuyv.copy_from_slice(&background[b0 * w * 2..b1 * w * 2]);
             }
-        }
-        p.draw_moving(&mut self.scratch, n);
-        let mut out = self.background_yuyv.clone();
-        for r in rects {
-            crate::yuv::rgba_rect_to_yuyv(bytemuck::cast_slice(&self.scratch), w, r, &mut out);
-        }
+            let clipped = rects.map(|(x0, y0, x1, y1)| (x0, y0.max(b0), x1, y1.min(b1)));
+            for &(x0, y0, x1, y1) in clipped.iter().filter(|r| r.1 < r.3) {
+                for y in y0..y1 {
+                    let r = (y - b0) * w;
+                    scratch[r + x0..r + x1].copy_from_slice(&p.background[y * w + x0..y * w + x1]);
+                }
+            }
+            p.draw_moving(&mut Canvas { px: scratch, w, y0: b0, y1: b1 }, n);
+            for &(x0, y0, x1, y1) in clipped.iter().filter(|r| r.1 < r.3) {
+                for y in y0..y1 {
+                    let r = (y - b0) * w;
+                    crate::yuv::rgba_row_to_yuyv(bytemuck::cast_slice(&scratch[r..r + w]), x0, x1, &mut yuyv[r * 2..(r + w) * 2]);
+                }
+            }
+        };
+        // The last band on this thread: one spawn fewer.
+        let last = jobs.pop();
+        std::thread::scope(|scope| {
+            for job in jobs {
+                scope.spawn(move || band(job));
+            }
+            if let Some(job) = last {
+                band(job);
+            }
+        });
+    }
+
+    /// Frame `n` in a new buffer.
+    #[cfg(test)]
+    pub fn frame(&mut self, n: u64) -> Vec<u8> {
+        let mut out = vec![0; self.frame_len()];
+        self.frame_into(n, &mut out, true);
         out
     }
+}
+
+/// More bands than this buys nothing: the moving rects are ~4 M pixels.
+const MAX_BANDS: usize = 8;
+
+/// Split rows `0..h` into at most `n` contiguous bands with about the same
+/// number of moving pixels each. Rows nothing moves in join a neighbour.
+pub fn bands(rects: &[(usize, usize, usize, usize)], h: usize, n: usize) -> Vec<(usize, usize)> {
+    let weight = |y: usize| -> usize { rects.iter().filter(|r| (r.1..r.3).contains(&y)).map(|r| r.2.saturating_sub(r.0)).sum() };
+    let total: usize = (0..h).map(weight).sum();
+    let n = n.max(1);
+    let mut out = Vec::new();
+    let (mut start, mut acc) = (0, 0);
+    for y in 0..h {
+        acc += weight(y);
+        // Close a band once it holds its share of the work done so far.
+        if out.len() + 1 < n && acc * n >= total * (out.len() + 1) && total > 0 {
+            out.push((start, y + 1));
+            start = y + 1;
+        }
+    }
+    if start < h || out.is_empty() {
+        out.push((start, h));
+    }
+    out
 }
 
 pub struct Pattern {
@@ -100,11 +184,28 @@ pub struct Pattern {
     background: Vec<Color32>,
 }
 
-fn fill(px: &mut [Color32], w: usize, x0: usize, y0: usize, x1: usize, y1: usize, c: Color32) {
-    let h = px.len() / w.max(1);
-    let (x1, y1) = (x1.min(w), y1.min(h));
-    for y in y0.min(y1)..y1 {
-        px[y * w + x0.min(x1)..y * w + x1].fill(c);
+/// Rows `y0..y1` of a `w`-wide frame; drawing outside them is clipped, so a
+/// band can be drawn on its own with the whole frame's coordinates.
+struct Canvas<'a> {
+    px: &'a mut [Color32],
+    w: usize,
+    y0: usize,
+    y1: usize,
+}
+
+impl<'a> Canvas<'a> {
+    fn whole(px: &'a mut [Color32], w: usize) -> Self {
+        let h = px.len() / w.max(1);
+        Self { px, w, y0: 0, y1: h }
+    }
+}
+
+fn fill(c: &mut Canvas, x0: usize, y0: usize, x1: usize, y1: usize, col: Color32) {
+    let w = c.w;
+    let x1 = x1.min(w);
+    for y in y0.max(c.y0)..y1.min(c.y1) {
+        let r = (y - c.y0) * w;
+        c.px[r + x0.min(x1)..r + x1].fill(col);
     }
 }
 
@@ -112,7 +213,7 @@ fn fill(px: &mut [Color32], w: usize, x0: usize, y0: usize, x1: usize, y1: usize
 const SEGMENTS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
 
 #[allow(clippy::too_many_arguments)] // a drawing primitive: position, size, glyph, colours
-fn digit(px: &mut [Color32], w: usize, x: usize, y: usize, dw: usize, dh: usize, d: u8, on: Color32, off: Color32) {
+fn digit(c: &mut Canvas, x: usize, y: usize, dw: usize, dh: usize, d: u8, on: Color32, off: Color32) {
     let t = (dw / 6).max(2);
     let half = dh / 2;
     // a b c d e f g
@@ -127,12 +228,12 @@ fn digit(px: &mut [Color32], w: usize, x: usize, y: usize, dw: usize, dh: usize,
     ];
     for (i, (x0, y0, x1, y1)) in rects.into_iter().enumerate() {
         let lit = SEGMENTS[d as usize % 10] & (1 << i) != 0;
-        fill(px, w, x0, y0, x1, y1, if lit { on } else { off });
+        fill(c, x0, y0, x1, y1, if lit { on } else { off });
     }
 }
 
 /// Draw `text` (digits and ':') right-aligned-free, fitted to the box.
-fn seven_seg(px: &mut [Color32], w: usize, (x0, y0, x1, y1): (usize, usize, usize, usize), text: &str, on: Color32, off: Color32) {
+fn seven_seg(c: &mut Canvas, (x0, y0, x1, y1): (usize, usize, usize, usize), text: &str, on: Color32, off: Color32) {
     let n = text.chars().count().max(1) as f32;
     let dh = y1 - y0;
     let dw = ((x1 - x0) as f32 / n * 0.8).min(dh as f32 * 0.55) as usize;
@@ -143,10 +244,10 @@ fn seven_seg(px: &mut [Color32], w: usize, (x0, y0, x1, y1): (usize, usize, usiz
             ':' => {
                 let s = (dw / 6).max(2);
                 let cx = x + dw / 2 - s / 2;
-                fill(px, w, cx, y0 + dh / 3 - s / 2, cx + s, y0 + dh / 3 + s / 2, on);
-                fill(px, w, cx, y0 + 2 * dh / 3 - s / 2, cx + s, y0 + 2 * dh / 3 + s / 2, on);
+                fill(c, cx, y0 + dh / 3 - s / 2, cx + s, y0 + dh / 3 + s / 2, on);
+                fill(c, cx, y0 + 2 * dh / 3 - s / 2, cx + s, y0 + 2 * dh / 3 + s / 2, on);
             }
-            c => digit(px, w, x, y0, dw, dh, c.to_digit(10).unwrap_or(0) as u8, on, off),
+            ch => digit(c, x, y0, dw, dh, ch.to_digit(10).unwrap_or(0) as u8, on, off),
         }
     }
 }
@@ -166,6 +267,27 @@ pub fn sweep_x(n: u64, w: usize, fps: u32) -> (usize, usize) {
     ((n as usize % steps) * bar, bar)
 }
 
+/// The frame to make after publishing frame `n`, `elapsed` after frame 0
+/// was due, and how many frames that skips. Frame `k` is due at `k *
+/// period`. Normally `n + 1`; if frame `n + 1` is already due, every frame
+/// whose time has passed is skipped and the next one still in the future is
+/// made, so it can go out on time -- a card drops frames rather than
+/// queueing them.
+pub fn next_frame(n: u64, elapsed: std::time::Duration, period: std::time::Duration) -> (u64, u64) {
+    let due_now = (elapsed.as_nanos() / period.as_nanos().max(1)) as u64;
+    let next = (n + 1).max(due_now + 1);
+    (next, next - n - 1)
+}
+
+/// Whether `late` frames skipped in total is worth a log line, given the
+/// count `logged` at the last one: the first skip, then each time the count
+/// passes another power of two, so the log thins out as a slow source keeps
+/// falling behind. The old check (`late.is_power_of_two()`) repeated the same
+/// line every frame while the count sat on a power of two.
+pub fn log_skips(late: u64, logged: u64) -> bool {
+    late > 0 && (logged == 0 || late.ilog2() > logged.ilog2())
+}
+
 /// Which lamp is lit on frame `n`: one per frame, `fps` lamps.
 pub fn lamp(n: u64, fps: u32) -> usize {
     (n % fps.max(1) as u64) as usize
@@ -181,7 +303,9 @@ impl Pattern {
     fn draw_static(&mut self) {
         let (w, h) = (self.w, self.h);
         let l = Layout { w, h };
-        let px = &mut self.background;
+        let fps = self.fps;
+        let input = self.input;
+        let c = &mut Canvas::whole(&mut self.background, w);
 
         // Resolution blocks: vertical 1px lines, horizontal 1px lines, 1px
         // and 2px checkerboards.
@@ -197,7 +321,7 @@ impl Pattern {
                         2 => (x + y) % 2 == 0,
                         _ => (x / 2 + y / 2) % 2 == 0,
                     };
-                    px[y * w + x] = if on { LIT } else { Color32::BLACK };
+                    c.px[y * w + x] = if on { LIT } else { Color32::BLACK };
                 }
             }
         }
@@ -209,42 +333,42 @@ impl Pattern {
         for (i, (r, g, b)) in rows.into_iter().enumerate() {
             for x in rx0..rx1 {
                 let v = ((x - rx0) * 255 / (rx1 - rx0 - 1).max(1)) as u8;
-                let c = Color32::from_rgb(v * r, v * g, v * b);
+                let col = Color32::from_rgb(v * r, v * g, v * b);
                 for y in by0 + i * band..by0 + (i + 1) * band {
-                    px[y * w + x] = c;
+                    c.px[y * w + x] = col;
                 }
             }
         }
 
         // Panels behind the moving parts, and the unlit lamps.
         let (lx0, ly0, lx1, ly1) = l.lamp_row();
-        fill(px, w, lx0, ly0, lx1, ly1, PANEL);
-        let cells = self.fps.max(1) as usize;
+        fill(c, lx0, ly0, lx1, ly1, PANEL);
+        let cells = fps.max(1) as usize;
         let cw = (lx1 - lx0) / cells;
         for i in 0..cells {
             let x = lx0 + i * cw;
-            fill(px, w, x + 2, ly0 + 2, x + cw.saturating_sub(2), ly1 - 2, DIM);
+            fill(c, x + 2, ly0 + 2, x + cw.saturating_sub(2), ly1 - 2, DIM);
         }
         let (sx0, sy0, sx1, sy1) = l.strip();
-        fill(px, w, sx0, sy0, sx1, sy1, PANEL);
-        seven_seg(px, w, l.input_number(), &self.input.to_string(), Color32::from_rgb(245, 190, 60), PANEL);
+        fill(c, sx0, sy0, sx1, sy1, PANEL);
+        seven_seg(c, l.input_number(), &input.to_string(), Color32::from_rgb(245, 190, 60), PANEL);
 
         // Border and corner marks: TL red, TR green, BL blue, BR yellow.
         let b = 4.min(w / 2).min(h / 2);
-        fill(px, w, 0, 0, w, b, LIT);
-        fill(px, w, 0, h - b, w, h, LIT);
-        fill(px, w, 0, 0, b, h, LIT);
-        fill(px, w, w - b, 0, w, h, LIT);
+        fill(c, 0, 0, w, b, LIT);
+        fill(c, 0, h - b, w, h, LIT);
+        fill(c, 0, 0, b, h, LIT);
+        fill(c, w - b, 0, w, h, LIT);
         let m = (h / 12).max(4);
         let t = (m / 5).max(2);
-        for (cx, cy, c) in [
+        for (cx, cy, col) in [
             (b, b, Color32::RED),
             (w - b - m, b, Color32::GREEN),
             (b, h - b - m, Color32::BLUE),
             (w - b - m, h - b - m, Color32::YELLOW),
         ] {
-            fill(px, w, cx, cy, cx + m, cy + m, c);
-            fill(px, w, cx + t, cy + t, cx + m - t, cy + m - t, BG);
+            fill(c, cx, cy, cx + m, cy + m, col);
+            fill(c, cx + t, cy + t, cx + m - t, cy + m - t, BG);
         }
     }
 
@@ -257,7 +381,7 @@ impl Pattern {
     #[cfg(test)]
     pub fn frame(&self, n: u64) -> Vec<Color32> {
         let mut px = self.background.clone();
-        self.draw_moving(&mut px, n);
+        self.draw_moving(&mut Canvas::whole(&mut px, self.w), n);
         px
     }
 
@@ -269,29 +393,28 @@ impl Pattern {
         [l.lamp_row(), l.strip(), l.timecode(), (0, y0, self.w, y1)]
     }
 
-    fn draw_moving(&self, px: &mut [Color32], n: u64) {
+    fn draw_moving(&self, c: &mut Canvas, n: u64) {
         let (w, h) = (self.w, self.h);
         let l = Layout { w, h };
-        let px = &mut *px;
 
         let (lx0, ly0, lx1, ly1) = l.lamp_row();
         let cw = (lx1 - lx0) / self.fps.max(1) as usize;
         let x = lx0 + lamp(n, self.fps) * cw;
-        fill(px, w, x + 2, ly0 + 2, x + cw.saturating_sub(2), ly1 - 2, LIT);
+        fill(c, x + 2, ly0 + 2, x + cw.saturating_sub(2), ly1 - 2, LIT);
 
         let (sx0, sy0, sx1, sy1) = l.strip();
         let bw = (sx1 - sx0) / 32;
         for bit in 0..32 {
             let on = (n >> (31 - bit)) & 1 == 1;
             let x = sx0 + bit * bw;
-            fill(px, w, x + 2, sy0 + 2, x + bw - 2, sy1 - 2, if on { LIT } else { DIM });
+            fill(c, x + 2, sy0 + 2, x + bw - 2, sy1 - 2, if on { LIT } else { DIM });
         }
 
-        seven_seg(px, w, l.timecode(), &timecode(n, self.fps), LIT, PANEL);
+        seven_seg(c, l.timecode(), &timecode(n, self.fps), LIT, PANEL);
 
         let (y0, y1) = l.sweep();
         let (bx, bar) = sweep_x(n, w, self.fps);
-        fill(px, w, bx, y0, bx + bar, y1, if n.is_multiple_of(2) { EVEN } else { ODD });
+        fill(c, bx, y0, bx + bar, y1, if n.is_multiple_of(2) { EVEN } else { ODD });
     }
 
     /// Read the frame number back from the strip.
@@ -324,6 +447,52 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_buffer_gets_the_same_frame_as_a_fresh_one() {
+        let (w, h) = (322, 182);
+        let reference = Pattern::new(w, h, 60, 2);
+        let mut source = YuyvSource::new(Pattern::new(w, h, 60, 2));
+        // Two buffers taking turns, as the pool hands them out.
+        let mut bufs = [vec![0u8; w * h * 2], vec![0u8; w * h * 2]];
+        for n in 0..130u64 {
+            let buf = &mut bufs[n as usize % 2];
+            source.frame_into(n, buf, n < 2);
+            let whole = crate::yuv::rgba_to_yuyv(bytemuck::cast_slice(&reference.frame(n)), w, h);
+            assert!(*buf == whole, "frame {n} differs");
+        }
+    }
+
+    #[test]
+    fn bands_cover_every_row_once_and_share_the_work() {
+        let p = Pattern::new(3840, 2160, 60, 1);
+        let rects = p.moving_rects();
+        for n in [1, 2, 3, 8, 16] {
+            let b = bands(&rects, 2160, n);
+            assert!(!b.is_empty() && b.len() <= n, "{n}: {b:?}");
+            assert_eq!(b[0].0, 0);
+            assert_eq!(b.last().unwrap().1, 2160);
+            for pair in b.windows(2) {
+                assert_eq!(pair[0].1, pair[1].0, "contiguous: {b:?}");
+                assert!(pair[0].0 < pair[0].1, "non-empty: {b:?}");
+            }
+        }
+        // Eight bands: none carries more than twice its share.
+        let weight = |(a, z): (usize, usize)| -> usize {
+            (a..z).map(|y| rects.iter().filter(|r| (r.1..r.3).contains(&y)).map(|r| r.2 - r.0).sum::<usize>()).sum()
+        };
+        let b = bands(&rects, 2160, 8);
+        let total: usize = b.iter().map(|&r| weight(r)).sum();
+        for &r in &b {
+            assert!(weight(r) * b.len() <= total * 2, "{r:?} of {b:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_moving_is_one_band() {
+        assert_eq!(bands(&[], 100, 8), vec![(0, 100)]);
+        assert_eq!(bands(&[(0, 10, 5, 20)], 100, 1), vec![(0, 100)]);
+    }
+
+    #[test]
     #[ignore = "timing, run with --release --ignored --nocapture"]
     fn time_a_4k_frame() {
         let (w, h) = (3840, 2160);
@@ -334,11 +503,48 @@ mod tests {
             std::hint::black_box(crate::yuv::rgba_to_yuyv(bytemuck::cast_slice(&reference.frame(n)), w, h));
         }
         let old = t.elapsed() / 60;
+        let mut bufs = [vec![0u8; w * h * 2], vec![0u8; w * h * 2]];
+        for (i, b) in bufs.iter_mut().enumerate() {
+            source.frame_into(i as u64, b, true);
+        }
         let t = std::time::Instant::now();
         for n in 0..60 {
-            std::hint::black_box(source.frame(n));
+            let b = &mut bufs[n as usize % 2];
+            source.frame_into(n, b, false);
+            std::hint::black_box(&b);
         }
-        println!("4K frame: whole-frame conversion {old:?}, moving rects only {:?}", t.elapsed() / 60);
+        println!("4K frame: whole-frame conversion {old:?}, moving rects into a reused buffer {:?}", t.elapsed() / 60);
+    }
+
+    #[test]
+    fn on_time_the_next_frame_follows() {
+        let p = std::time::Duration::from_micros(16_667);
+        // Frame 10 went out 2 ms after it was due: frame 11 is next.
+        assert_eq!(next_frame(10, p * 10 + std::time::Duration::from_millis(2), p), (11, 0));
+        assert_eq!(next_frame(0, std::time::Duration::ZERO, p), (1, 0));
+    }
+
+    #[test]
+    fn late_frames_are_skipped_not_queued() {
+        let p = std::time::Duration::from_micros(16_667);
+        // Frame 10 went out when frame 12 was already due: 11 and 12 are
+        // gone, 13 can still be on time.
+        assert_eq!(next_frame(10, p * 12 + std::time::Duration::from_millis(1), p), (13, 2));
+        // Exactly at frame 11's due time: 11 is already due, so skip it.
+        assert_eq!(next_frame(10, p * 11, p), (12, 1));
+    }
+
+    #[test]
+    fn skips_are_logged_once_per_power_of_two() {
+        let mut logged = 0;
+        let mut lines = Vec::new();
+        for late in [0, 1, 1, 2, 3, 4, 4, 4, 5, 7, 8, 9, 16, 40] {
+            if log_skips(late, logged) {
+                lines.push(late);
+                logged = late;
+            }
+        }
+        assert_eq!(lines, [1, 2, 4, 8, 16, 40]);
     }
 
     #[test]

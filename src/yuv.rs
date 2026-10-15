@@ -9,9 +9,8 @@
 //!
 //! - `yuyv_to_rgba`, the shader's formula in Rust, so the colour maths has
 //!   unit tests;
-//! - `rgba_to_yuyv`, so the `--test-pattern` source can emit what the cards
-//!   emit and exercise the same path -- split across cores, since a 4K frame
-//!   at 60 fps on one core would be the bottleneck being measured;
+//! - `rgba_to_yuyv` and `rgba_row_to_yuyv`, so the `--test-pattern` source
+//!   can emit what the cards emit and exercise the same path;
 //! - `luma_thumbnail`, so the health check reads brightness straight from the
 //!   Y bytes, without converting the frame.
 //!
@@ -101,32 +100,21 @@ impl PairMemo {
     }
 }
 
-/// Convert only the rectangle `x0..x1, y0..y1` of an RGBA frame into an
-/// existing YUY2 frame of the same size, rows split across threads. `x0` is
-/// rounded down and `x1` up to whole pixel pairs.
-pub fn rgba_rect_to_yuyv(rgba: &[u8], w: usize, (x0, y0, x1, y1): (usize, usize, usize, usize), out: &mut [u8]) {
+/// Convert pixels `x0..x1` of one RGBA row into the same row of a YUY2
+/// frame, in place. `x0` is rounded down and `x1` up to whole pixel pairs.
+/// The caller splits the work (`testpattern::YuyvSource` does it in bands):
+/// spawning threads here, per rectangle, cost more than converting.
+pub fn rgba_row_to_yuyv(rgba_row: &[u8], x0: usize, x1: usize, out_row: &mut [u8]) {
+    let w = rgba_row.len() / 4;
     let (x0, x1) = (x0 & !1, (x1 + 1).min(w) & !1);
-    if x1 <= x0 || y1 <= y0 {
+    if x1 <= x0 {
         return;
     }
-    let rows = y1 - y0;
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    let rows_per = rows.div_ceil(threads).max(1);
-    let region = &mut out[y0 * w * 2..y1 * w * 2];
-    std::thread::scope(|scope| {
-        for (chunk, out_rows) in region.chunks_mut(rows_per * w * 2).enumerate() {
-            scope.spawn(move || {
-                let mut memo = PairMemo::default();
-                for (r, row) in out_rows.chunks_mut(w * 2).enumerate() {
-                    let y = y0 + chunk * rows_per + r;
-                    let src = &rgba[(y * w + x0) * 4..(y * w + x1) * 4];
-                    for (i, q) in row[x0 * 2..x1 * 2].as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                        *q = memo.convert(&src[i * 8..i * 8 + 8]);
-                    }
-                }
-            });
-        }
-    });
+    let mut memo = PairMemo::default();
+    let src = &rgba_row[x0 * 4..x1 * 4];
+    for (i, q) in out_row[x0 * 2..x1 * 2].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *q = memo.convert(&src[i * 8..i * 8 + 8]);
+    }
 }
 
 /// A grey RGBA thumbnail from the Y bytes alone, in full range (0..255) so
@@ -213,22 +201,28 @@ mod tests {
     }
 
     #[test]
-    fn a_rectangle_converts_exactly_as_the_whole_frame_does() {
+    fn part_of_a_row_converts_exactly_as_the_whole_frame_does() {
         let (w, h) = (64, 36);
         let rgba = crate::capture::draw_mock_frame(3, 0.4, w, h);
         let whole = rgba_to_yuyv(&rgba, w, h);
-        // Start from a different frame, then convert a rect with odd edges.
+        // Start from a different frame, then convert odd-edged spans.
         let mut out = rgba_to_yuyv(&crate::capture::draw_mock_frame(1, 0.9, w, h), w, h);
-        rgba_rect_to_yuyv(&rgba, w, (5, 3, 41, 30), &mut out);
+        for y in 3..30 {
+            let o = y * w * 2;
+            rgba_row_to_yuyv(&rgba[y * w * 4..(y + 1) * w * 4], 5, 41, &mut out[o..o + w * 2]);
+        }
         for y in 0..h {
             for x in 0..w {
-                let inside = (4..42).contains(&x) && (3..30).contains(&y);
                 let o = (y * w + x) * 2;
-                if inside {
-                    assert_eq!(out[o], whole[o], "Y at {x},{y}");
+                if (4..42).contains(&x) && (3..30).contains(&y) {
+                    assert_eq!(out[o..o + 2], whole[o..o + 2], "at {x},{y}");
                 }
             }
         }
+        // A span reaching the right edge stays inside the row.
+        let mut row = vec![0u8; w * 2];
+        rgba_row_to_yuyv(&rgba[..w * 4], 61, 64, &mut row);
+        assert_eq!(row[120..], whole[120..128]);
     }
 
     #[test]
