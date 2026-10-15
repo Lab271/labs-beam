@@ -10,11 +10,13 @@ name: Release
 # `publish: false` (the default) builds and uploads the installers as workflow
 # artifacts and stops. Pull requests get the same build automatically
 # (version MA.(MI+1).0-pr.N, never published), so packaging is checked
-# before it reaches main.
+# before it reaches main. For speed a pull request skips the tests (ci.yml
+# runs them) and builds macOS for Apple silicon only, not universal.
 
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
   workflow_dispatch:
     inputs:
       publish:
@@ -29,7 +31,16 @@ on:
         default: auto
         options: [auto, patch, minor, major]
 
+# A new push to a pull request cancels its previous packaging run. Dispatched
+# runs (releases) each get their own group and are never cancelled.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
+  # CARGO_* kept identical to ci.yml, which shares this cache (see there).
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
   VPK_VERSION: '1.2.161'   # keep equal to the velopack crate in Cargo.lock
   PACK_ID: Beam
   PACK_TITLE: Beam
@@ -117,6 +128,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
+      # Restores the dependencies ci.yml compiled on main (same shared key).
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: beam
+          save-if: false
+
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: '8.0.x'
@@ -126,7 +143,10 @@ jobs:
       - name: Set version
         run: packaging/set-version.sh "${{ needs.analyze.outputs.version }}"
 
+      # A release is gated on the tests; a pull request was already tested by
+      # ci.yml.
       - name: Test
+        if: github.event_name != 'pull_request'
         run: cargo test --release --locked
 
       - name: Build
@@ -187,6 +207,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
+      # Restores the dependencies ci.yml compiled on main (same shared key).
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: beam
+          save-if: false
+
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: '8.0.x'
@@ -196,18 +222,26 @@ jobs:
       - name: Set version
         run: packaging/set-version.sh "${{ needs.analyze.outputs.version }}"
 
+      # A release is gated on the tests; a pull request was already tested by
+      # ci.yml.
       - name: Test
+        if: github.event_name != 'pull_request'
         run: cargo test --release --locked
 
-      # Universal: one download for Intel and Apple silicon.
+      # Universal: one download for Intel and Apple silicon. A pull request
+      # only checks the packaging, so it builds Apple silicon alone.
       - name: Build universal binary
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
-          lipo -create -output beam \
-            target/aarch64-apple-darwin/release/beam \
-            target/x86_64-apple-darwin/release/beam
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            cp target/aarch64-apple-darwin/release/beam beam
+          else
+            cargo build --release --locked --target x86_64-apple-darwin
+            lipo -create -output beam \
+              target/aarch64-apple-darwin/release/beam \
+              target/x86_64-apple-darwin/release/beam
+          fi
           lipo -info beam
 
       # Built by hand rather than left to vpk, so Info.plist carries
