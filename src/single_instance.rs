@@ -117,6 +117,12 @@ mod tests {
         std::thread::spawn(move || answer(&l, || { s.fetch_add(1, Ordering::SeqCst); }));
         hand_over(port).unwrap();
         hand_over(port).unwrap();
+        // The answering side acknowledges before it calls on_show, so the
+        // second count can land just after hand_over returns.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while shown.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(shown.load(Ordering::SeqCst), 2);
     }
 
