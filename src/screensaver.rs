@@ -14,7 +14,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use crate::filelog::log_info;
 
 pub const ROTATE_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -72,6 +72,10 @@ impl Rng {
     /// seed.js `int`: in [lo, hi], both inclusive.
     pub fn int(&mut self, lo: u32, hi: u32) -> u32 {
         lo + (self.f32() * (hi - lo + 1) as f32) as u32
+    }
+    /// seed.js `sign`: -1 or +1.
+    pub fn sign(&mut self) -> f32 {
+        if self.f32() < 0.5 { -1.0 } else { 1.0 }
     }
     /// seed.js `pick`: one item, uniformly.
     pub fn pick<T: Copy>(&mut self, items: &[T]) -> T {
@@ -139,7 +143,7 @@ enum State {
     Metaballs(Box<crate::metaballs::Metaballs>),
     ReactionDiffusion(Box<crate::reaction_diffusion::ReactionDiffusion>),
     Starfield(Box<crate::starfield::Starfield>),
-    Dvd { pos: Vec2, vel: Vec2, hue: f32 },
+    Dvd(Box<crate::dvd::Dvd>),
     Lissajous { a: f32, b: f32, phase: f32, hue: f32 },
 }
 
@@ -154,11 +158,7 @@ impl Screensaver {
             METABALLS => State::Metaballs(Box::new(crate::metaballs::Metaballs::new(seed))),
             REACTION_DIFFUSION => State::ReactionDiffusion(Box::new(crate::reaction_diffusion::ReactionDiffusion::new(seed))),
             STARFIELD => State::Starfield(Box::new(crate::starfield::Starfield::new(seed))),
-            DVD => State::Dvd {
-                pos: vec2(rng.f32(), rng.f32()),
-                vel: vec2(rng.range(0.08, 0.14), rng.range(0.1, 0.2)),
-                hue: rng.f32(),
-            },
+            DVD => State::Dvd(Box::new(crate::dvd::Dvd::new(seed))),
             _ => State::Lissajous {
                 a: [1.0, 2.0, 3.0, 5.0][(rng.next_u64() % 4) as usize],
                 b: [2.0, 3.0, 4.0, 7.0][(rng.next_u64() % 4) as usize],
@@ -187,9 +187,9 @@ impl Screensaver {
             _ => false,
         };
         if failed {
-            let mut rng = Rng::new(self.seed);
+            log_info!("[Screensaver] {} unavailable, DVD Logo instead (seed={})", NAMES[self.index], self.seed);
             self.index = DVD;
-            self.state = State::Dvd { pos: vec2(rng.f32(), rng.f32()), vel: vec2(0.1, 0.15), hue: rng.f32() };
+            self.state = State::Dvd(Box::new(crate::dvd::Dvd::new(self.seed)));
         }
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         let c = rect.center();
@@ -208,24 +208,7 @@ impl Screensaver {
             State::Metaballs(m) => m.paint(painter, rect, t, dt),
             State::ReactionDiffusion(r) => r.paint(painter, rect, t, dt),
             State::Starfield(s) => s.paint(painter, rect, t, dt),
-            State::Dvd { pos, vel, hue } => {
-                let size = vec2(rect.height() * 0.5, rect.height() * 0.22);
-                let room = rect.size() - size;
-                *pos += *vel * dt;
-                for (p, v) in [(&mut pos.x, &mut vel.x), (&mut pos.y, &mut vel.y)] {
-                    if *p < 0.0 || *p > 1.0 {
-                        *p = p.clamp(0.0, 1.0);
-                        *v = -*v;
-                        *hue = (*hue + 0.17).fract();
-                    }
-                }
-                let min = rect.min + vec2(pos.x * room.x, pos.y * room.y);
-                let box_ = Rect::from_min_size(min, size);
-                let col = hsv(*hue, 0.8, 1.0);
-                painter.rect_stroke(box_, 12.0, Stroke::new(4.0, col), StrokeKind::Inside);
-                painter.text(box_.center(), Align2::CENTER_CENTER, "BEAM",
-                    FontId::proportional(size.y * 0.35), col);
-            }
+            State::Dvd(d) => d.paint(painter, rect, t),
             State::Lissajous { a, b, phase, hue } => {
                 let r = vec2(rect.width() * 0.45, rect.height() * 0.42);
                 let n = 600;
@@ -243,7 +226,7 @@ impl Screensaver {
         // what egui has drawn so far in this rect. In Electron every saver
         // went through gl-base and fed the observer; this keeps that true.
         // Not even the callback is added while Art-Net is off.
-        if matches!(self.state, State::Dvd { .. } | State::Lissajous { .. }) && crate::artnet::observer::wanted() {
+        if matches!(self.state, State::Dvd(_) | State::Lissajous { .. }) && crate::artnet::observer::wanted() {
             let cb = eframe::egui_glow::CallbackFn::new(|info, painter| {
                 let v = info.viewport_in_pixels();
                 crate::artnet::observer::observe(painter.gl(), painter.intermediate_fbo(),
@@ -356,6 +339,14 @@ fn board_cols(w: f32, h: f32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rng_sign_gives_both_signs() {
+        let mut rng = Rng::new(7);
+        let signs: Vec<f32> = (0..100).map(|_| rng.sign()).collect();
+        assert!(signs.contains(&-1.0) && signs.contains(&1.0));
+        assert!(signs.iter().all(|&s| s == -1.0 || s == 1.0));
+    }
 
     #[test]
     fn shader_savers_lead_the_list_in_the_same_order() {

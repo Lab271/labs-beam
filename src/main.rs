@@ -14,6 +14,7 @@ mod audio;
 mod artnet;
 mod capture;
 mod crop;
+mod dvd;
 mod flags;
 mod frame_pool;
 mod gl_saver;
