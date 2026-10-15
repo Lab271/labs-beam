@@ -7,7 +7,7 @@
 | **Area** | UI |
 | **Evidence** | `input-thumbnails.js` (`FRAME_TIMEOUT_MS = 2500`, 256x144 JPEG q0.72); `styles.css:34`; #242, #261 |
 | **egui verdict** | Keep |
-| **egui status** | Partial |
+| **egui status** | Done |
 
 ## Context
 
@@ -43,6 +43,34 @@ full-width tiles and measured 292x164 each, 1166 px of content against a
 
 **Keep.** Prototype: 128x72 tiles from a cache of the last frame each device
 showed on screen (`stills`), so on-screen inputs are right and others show
-"no preview" until they have been seen. Missing: the one-at-a-time sweep of
-off-screen inputs -- natively, open the device, take one frame, drop it,
-which fits the slot model.
+"no preview" until they have been seen.
+
+**Done.** When the controls open, `src/thumbs.rs` sweeps the enabled inputs
+with no slot, one at a time: open the device, take one frame, sample it down
+to a 256x144 cover still (the 256x144 destination pixels only, never the
+whole frame; YUY2 is read in place), and stop the stream. Run from
+`App::logic` ([0052](0052-run-background-work-in-app-logic.md)), off the
+video path, never opening audio, never writing settings.
+
+- At most one extra stream, a stopping one included. A device is not opened
+  again until its capture thread has ended and the 500 ms release gap has
+  passed ([0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md)),
+  which also holds after a slot closes it.
+- If the wall wants a device the sweep holds, `sync_streams` stops the
+  temporary stream and opens the slot on a later tick, once it is closed
+  ([0008](0008-one-capture-session-per-device.md)); the device is never open
+  twice.
+- The sweep never takes a device the wall wants: `sync_streams` records the
+  wanted set each tick, and both the request and the sweep skip it, so a
+  wanted device still inside its release gap is not grabbed. Both run on one
+  clock reading per `logic` tick.
+- Behaviour change on the wall's path: every slot close now delays opening
+  that device again by 500 ms, with or without a sweep (see
+  [0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md)). Follow-up:
+  the gap counts from the drop, not the thread ending; moving the dropped
+  slot's stopped stream into the sweep's `closing` list would fix that.
+- A second request while a sweep runs is ignored, not queued. Timeout 2500 ms;
+  a thread still running 5 s after its stop is given up with a warning.
+- A failed open is a normal outcome (logged at info), though `Stream::open`
+  still logs it at error level.
+- Not under `--no-signal`. Mock inputs use the same path.

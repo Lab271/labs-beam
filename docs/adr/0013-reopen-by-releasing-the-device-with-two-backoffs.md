@@ -53,6 +53,13 @@ so attempts accumulate. Measured with `--mock-fault`:
 | dark | dark after 6 s flat; first reopen at once (5 s since open had passed), second 15 s after the first |
 | fail | open-failed immediately; reopens at +2 s, then +5 s |
 
+The 500 ms gap also holds when a slot is closed for any other reason (an
+input switched away, a thumbnail sweep, [0032](0032-input-thumbnails-are-snapshots.md)):
+opening the same device again within 500 ms of the close waits for it
+(`Sweep::claim`). That closes an old window in which the previous capture
+thread might still be joining when the next open began. It counts from the
+drop, not from the thread ending.
+
 Decisions are taken at the 2 s sample, as in Electron. Not ported: the
 no-devices re-enumeration at 5 s / 10 s / 30 s (the prototype polls every
 10 s), and skipping the backoff when a device-change event brings a device
