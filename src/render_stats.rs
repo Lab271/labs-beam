@@ -128,18 +128,29 @@ impl RenderStats {
 }
 
 impl Report {
-    pub fn line(&self) -> String {
-        let mut line = format!(
+    /// The frame rates, skips and delay: the part every input has.
+    pub fn rates(&self) -> String {
+        format!(
             "source {:.1} fps · shown {:.1} fps · skipped {} · delay {:.1} ms",
             self.source_fps, self.shown_fps, self.skipped, self.delay_ms
-        );
-        if let Some(cpu) = self.upload_ms {
-            line += &format!(" · upload {cpu:.1} ms cpu");
-            if let Some(gpu) = self.gpu_ms {
-                line += &format!(" {gpu:.1} ms gpu");
-            }
+        )
+    }
+
+    /// What an upload costs, for inputs that are converted on the GPU.
+    pub fn costs(&self) -> Option<String> {
+        let cpu = self.upload_ms?;
+        let mut costs = format!("upload {cpu:.1} ms cpu");
+        if let Some(gpu) = self.gpu_ms {
+            costs += &format!(" {gpu:.1} ms gpu");
         }
-        line
+        Some(costs)
+    }
+
+    pub fn line(&self) -> String {
+        match self.costs() {
+            Some(costs) => format!("{} · {costs}", self.rates()),
+            None => self.rates(),
+        }
     }
 }
 
@@ -198,6 +209,16 @@ mod tests {
         let r = s.tick(t0 + WINDOW * 2).expect("a second window");
         assert_eq!((r.upload_ms, r.gpu_ms), (None, None));
         assert!(!r.line().contains("upload"));
+    }
+
+    #[test]
+    fn line_is_rates_then_costs() {
+        let r = Report { source_fps: 60.0, shown_fps: 59.0, skipped: 1, delay_ms: 2.0, upload_ms: Some(3.0), gpu_ms: Some(4.0) };
+        assert_eq!(r.rates(), "source 60.0 fps · shown 59.0 fps · skipped 1 · delay 2.0 ms");
+        assert_eq!(r.costs().as_deref(), Some("upload 3.0 ms cpu 4.0 ms gpu"));
+        assert_eq!(r.line(), format!("{} · upload 3.0 ms cpu 4.0 ms gpu", r.rates()));
+        let r = Report { upload_ms: None, gpu_ms: None, ..r };
+        assert_eq!((r.costs(), r.line()), (None, r.rates()));
     }
 
     #[test]
