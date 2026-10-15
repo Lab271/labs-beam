@@ -63,6 +63,7 @@ script lives in `LAB271/labs-videowall-config`.
   `logs\beam-YYYY-MM-DD.log`).
 - **Moving from Electron:** on first run Beam imports the Electron app's
   `%APPDATA%\input-viewer\settings.json`.
+- **Window:** opens fullscreen and borderless with no arguments, as startup.ps1 launches it; F/F11 toggles, Esc leaves; --windowed opens a window.
 
 Measured on the wall (2026-10-13):
 

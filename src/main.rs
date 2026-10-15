@@ -95,6 +95,10 @@ fn main() -> eframe::Result {
     if !test_run && matches!(single_instance::acquire(), single_instance::Outcome::Second) {
         return Ok(());
     }
+    // --window asks for a window of that size, so it implies windowed.
+    let fullscreen = flags::starts_fullscreen(
+        flags.fullscreen.or(flags.window.map(|_| false)), !cfg!(debug_assertions), test_run);
+    log_info!("[App] window: {}", if fullscreen { "fullscreen, borderless" } else { "windowed" });
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -103,15 +107,25 @@ fn main() -> eframe::Result {
             // A wall-sized review window is wider than any desk monitor.
             .with_clamp_size_to_monitor_size(flags.window.is_none())
             .with_min_inner_size([480.0, 160.0])
+            .with_fullscreen(fullscreen)
+            .with_decorations(!fullscreen || cfg!(target_os = "macos"))
             .with_icon(window_icon()),
         renderer: eframe::Renderer::Glow,
-        // A size asked for on the command line wins over the remembered one.
-        persist_window: flags.window.is_none(),
+        // Neither a fullscreen run nor a --window run saves its window: the
+        // next launch must not inherit fullscreen=true or a review size.
+        persist_window: !fullscreen && flags.window.is_none(),
         ..Default::default()
     };
     eframe::run_native(
         "Beam",
         options,
-        Box::new(move |cc| Ok(Box::new(app::Beam::new(cc, flags)))),
+        Box::new(move |cc| {
+            // eframe applies the window state remembered from the last run over
+            // the builder (fullscreen included), so ask again once the window exists.
+            if fullscreen {
+                cc.egui_ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Fullscreen(true));
+            }
+            Ok(Box::new(app::Beam::new(cc, flags)))
+        }),
     )
 }

@@ -30,7 +30,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions, and port by them | Accepted | Keep | N/A |
 | [0002](0002-port-to-rust-and-egui.md) | Port Input Viewer to Rust and egui | Proposed | Decide | Prototype |
 | [0003](0003-model-the-wall-as-two-halves.md) | Model the wall as two halves, never N panels | Accepted | Keep | Done |
-| [0004](0004-one-fullscreen-window-wall-composition-is-external.md) | One borderless fullscreen window; the wall's composition is someone else's job | Accepted | Keep | Partial |
+| [0004](0004-one-fullscreen-window-wall-composition-is-external.md) | One borderless fullscreen window; the wall's composition is someone else's job | Accepted | Keep | Done |
 | [0005](0005-no-single-instance-sleep-inhibit-or-relaunch.md) | Single instance, display sleep and crash relaunch are not the app's job (by omission) | Open | Change: single instance and no sleep in the app | Done (lock, awake) |
 | [0006](0006-app-and-wall-setup-live-in-separate-repos.md) | The app and the wall's setup live in separate repos; the startup script owns launch order | Accepted | Keep | Partial |
 

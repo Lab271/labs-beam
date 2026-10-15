@@ -16,6 +16,7 @@
 //! | `--weather-state=N\|LABEL` | Prototype only: Weather shows a canned reading from `weather_states.rs` -- by index, label, or a label prefix only one state has, such as `snow` -- instead of the live one, so rain, snow, fog and night can be reviewed. Electron does this with the preview's A key. |
 //! | `--window=WxH` | Prototype only: the window's starting size in points instead of 1500x500 -- to look at a saver at wall scale (`--window=3000x600` is 6000x1200 pixels on a Retina Mac). |
 //! | `--mock-fault=dark\|stall\|fail` | Prototype only: the last mock input goes dark, stalls after 10 s, or fails to open -- to watch the health policy reopen it. |
+//! | `--fullscreen` / `--windowed` | Prototype only: start fullscreen and borderless, or in a window, whatever the build. An installed copy starts fullscreen with no flags (ADR 0004). |
 //! | `--artnet-url=URL` | Prototype only: Art-Net on, against URL, for this run. Honoured only where settings are never written (`--mock`, review runs), which is also where settings.json is not read -- so a test relay can never end up in the wall's file. |
 //!
 //! Unknown `--` arguments are collected rather than ignored, so a typo like
@@ -47,6 +48,8 @@ pub struct Flags {
     /// Starting window size in points.
     pub window: Option<[f32; 2]>,
     pub artnet_url: Option<String>,
+    /// `Some(true)` for `--fullscreen`, `Some(false)` for `--windowed`.
+    pub fullscreen: Option<bool>,
     pub unrecognised: Vec<String>,
 }
 
@@ -64,6 +67,7 @@ impl Default for Flags {
             weather_state: None,
             window: None,
             artnet_url: None,
+            fullscreen: None,
             unrecognised: Vec::new(),
         }
     }
@@ -122,6 +126,8 @@ where
                 _ => flags.unrecognised.push(arg.to_owned()),
             },
             ("--artnet-url", Some(v)) if !v.is_empty() => flags.artnet_url = Some(v.to_owned()),
+            ("--fullscreen", None) => flags.fullscreen = Some(true),
+            ("--windowed", None) => flags.fullscreen = Some(false),
             _ => flags.unrecognised.push(arg.to_owned()),
         }
     }
@@ -155,6 +161,13 @@ pub fn parse_format(v: &str) -> Option<PatternFormat> {
     // anything here will meet.
     ((64..=7680).contains(&width) && (64..=4320).contains(&height) && (1..=240).contains(&fps))
         .then_some(PatternFormat { width, height, fps })
+}
+
+/// ADR 0004: an installed copy opens fullscreen and borderless -- the wall's
+/// startup.ps1 launches it with no arguments -- while development builds
+/// and test runs open a window. --fullscreen / --windowed override both.
+pub fn starts_fullscreen(asked: Option<bool>, release_build: bool, test_run: bool) -> bool {
+    asked.unwrap_or(release_build && !test_run)
 }
 
 pub fn normalise(name: &str) -> String {
@@ -257,5 +270,22 @@ mod tests {
         assert_eq!(f.unrecognised, ["--nosignal", "--mock=lots", "--screensaver-delay"]);
         assert!(!f.no_signal);
         assert_eq!(f.mock, None);
+    }
+
+    #[test]
+    fn fullscreen_flags() {
+        assert_eq!(parse(["beam", "--fullscreen"]).fullscreen, Some(true));
+        assert_eq!(parse(["beam", "--windowed"]).fullscreen, Some(false));
+        assert_eq!(parse(["beam"]).fullscreen, None);
+        assert_eq!(parse(["beam", "--fullscreen=1"]).unrecognised, ["--fullscreen=1"]);
+    }
+
+    #[test]
+    fn release_builds_start_fullscreen_unless_testing() {
+        assert!(starts_fullscreen(None, true, false));
+        assert!(!starts_fullscreen(None, false, false));
+        assert!(!starts_fullscreen(None, true, true));
+        assert!(!starts_fullscreen(Some(false), true, false));
+        assert!(starts_fullscreen(Some(true), false, true));
     }
 }

@@ -7,7 +7,7 @@
 | **Area** | Product |
 | **Evidence** | `src/main/index.js:217-243, 537-548`; labs-videowall-config `startup/startup.ps1` |
 | **egui verdict** | Keep |
-| **egui status** | Partial |
+| **egui status** | Done |
 
 ## Context
 
@@ -34,7 +34,12 @@ engages before launching the app ([0006](0006-app-and-wall-setup-live-in-separat
 ## Porting to egui
 
 **Keep.** `ViewportCommand::Fullscreen` already backs F/F11/Esc and
-`ViewportCommand::Close` backs Q. The prototype still opens as a 1500x500
-window rather than fullscreen and borderless; set
-`ViewportBuilder::with_fullscreen(true).with_decorations(false)` for
-release builds, keep the windowed default for development.
+`ViewportCommand::Close` backs Q. Release builds open fullscreen and
+borderless (`with_fullscreen(true)`, `with_decorations(false)`); development
+builds and test runs keep the 1500x500 window. `--fullscreen` and `--windowed`
+override either default.
+
+eframe applies the window state saved by the last run over the builder,
+fullscreen included, so the app asks for fullscreen again once the window
+exists, and a fullscreen run does not persist its window state. macOS keeps
+its title bar, as Electron did (`hiddenInset`).
