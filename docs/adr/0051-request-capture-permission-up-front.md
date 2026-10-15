@@ -38,3 +38,5 @@ never gated. Mock and review runs never ask. Windows has nothing to ask
 ([0009](0009-pair-audio-with-its-video-card.md)). Note
 that macOS attributes the grant to the launching app: run from a terminal
 that can show the prompt, or from the installed bundle.
+
+Check whether camera and microphone grants survive an update with the ad-hoc signature (#46).

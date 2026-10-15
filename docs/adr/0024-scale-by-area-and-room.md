@@ -44,3 +44,7 @@ comments, not in a written policy.
 **Keep.** The scaling functions depend only on pixel dimensions: port them
 verbatim as pure functions with tests. The art rules travel inside the GLSL.
 Not started -- Plasma is a pure fragment shader and needs none of them.
+
+- #37: line widths scale by area through `point_scale`.
+- #38 follows the "somewhere for the eye to rest" rule through focus falloff, giving track and trains equal billing.
+- At 6000x1200 the savers run 2 samples (not 4) through the shared RGBA16F post chain; their cost on the wall is unmeasured (#43).

@@ -60,3 +60,5 @@ Sampled every 2 s per device from the frame counter and the luma of a
 is, so a card's noisy no-signal screen still reads flat). A stream error is
 acted on at once, as a rejected open or an ended track is in Electron.
 Verified end to end with `--mock-fault=dark|stall|fail`.
+
+#40's driver investigation may show that the driver exposes a signal-lock state after all.

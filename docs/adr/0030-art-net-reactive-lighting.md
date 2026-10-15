@@ -82,3 +82,6 @@ no overlapping requests, no pending timers -- are noted, not ported):
 - A target change releases and then re-activates the running saver, where
   Electron only released. `--artnet-url=URL` turns Art-Net on for a mock or
   review run, which never writes settings.
+
+- Saver frame times on the wall are to be taken with Art-Net off and on (#43, with #6).
+- If the DVD Logo gains a GL version (#48), Art-Net reads it through the chain's observer; the painter path stays for the fallback.
