@@ -49,8 +49,9 @@ pub fn build_query(id: u16, name: &str) -> Option<Vec<u8>> {
 fn read_name(packet: &[u8], mut pos: usize) -> Option<(String, usize)> {
     let mut name = String::new();
     let mut end = None;
-    // Every pointer must go backwards, so a loop cannot run forever; the
-    // cap guards against a long chain anyway.
+    // A pointer must go backwards from where it sits, but labels can run
+    // forwards past its target, so a forward run plus a backward pointer
+    // can still loop. The cap on steps is what ends that.
     for _ in 0..128 {
         let len = *packet.get(pos)?;
         match len {
@@ -109,6 +110,18 @@ pub fn parse_answer(packet: &[u8], name: &str) -> Option<Ipv4Addr> {
     None
 }
 
+/// The address in a datagram that arrived on the query's socket, if it is a
+/// believable answer to our query. Anything on the LAN can send to that port,
+/// and the answer decides where the API key goes, so the reply must echo the
+/// query's ID (legacy unicast answers do, RFC 6762 section 6.7) and come
+/// from the port the query went to (5353).
+fn accept(packet: &[u8], from: SocketAddr, id: u16, dest_port: u16, name: &str) -> Option<Ipv4Addr> {
+    if from.port() != dest_port || u16_at(packet, 0)? != id {
+        return None;
+    }
+    parse_answer(packet, name)
+}
+
 /// Asks `dest` (the mDNS group, or a stand-in in tests) for `name`'s IPv4
 /// address and waits up to `wait` for an answer, sending the query twice.
 pub fn query_to(name: &str, dest: SocketAddr, wait: Duration) -> Result<Ipv4Addr, String> {
@@ -121,7 +134,9 @@ pub fn query_to(name: &str, dest: SocketAddr, wait: Duration) -> Result<Ipv4Addr
     let _ = socket.set_multicast_ttl_v4(255);
     let start = Instant::now();
     let mut sends = 0;
-    let mut buf = [0u8; 1500];
+    // Big enough for a jumbo frame: on Windows a datagram larger than the
+    // buffer is an error (WSAEMSGSIZE), not a truncation.
+    let mut buf = vec![0u8; 9000];
     loop {
         let elapsed = start.elapsed();
         if elapsed >= wait {
@@ -135,8 +150,8 @@ pub fn query_to(name: &str, dest: SocketAddr, wait: Duration) -> Result<Ipv4Addr
         let timeout = next.min(wait).saturating_sub(start.elapsed()).max(Duration::from_millis(1));
         socket.set_read_timeout(Some(timeout)).map_err(|e| format!("socket: {e}"))?;
         match socket.recv_from(&mut buf) {
-            Ok((n, _)) => {
-                if let Some(ip) = parse_answer(&buf[..n], name) {
+            Ok((n, from)) => {
+                if let Some(ip) = accept(&buf[..n], from, id, dest.port(), name) {
                     return Ok(ip);
                 }
             }
@@ -144,6 +159,8 @@ pub fn query_to(name: &str, dest: SocketAddr, wait: Duration) -> Result<Ipv4Addr
             // Windows reports an ICMP "port unreachable" from an earlier send
             // as an error on the next receive; it says nothing about this one.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            // WSAEMSGSIZE: an oversize datagram, dropped; keep listening.
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(10040) => {}
             Err(e) => return Err(format!("receive: {e}")),
         }
     }
@@ -224,6 +241,10 @@ mod tests {
         let mut lp = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xC0, 12];
         lp.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4]);
         assert_eq!(parse_answer(&lp, "kbd.local"), None);
+        // Nor a forward label followed by a pointer back to it.
+        let mut fw = vec![0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, b'a', 0xC0, 12];
+        fw.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4]);
+        assert_eq!(parse_answer(&fw, "kbd.local"), None);
     }
 
     #[test]
@@ -250,6 +271,39 @@ mod tests {
             answer[..2].copy_from_slice(&buf[..2]);
             assert_eq!(&buf[12..n - 4], &answer[12..n - 4], "the question");
             responder.send_to(&answer, from).unwrap();
+        });
+        let ip = query_to("space_keyboard.local", dest, Duration::from_secs(2)).unwrap();
+        assert_eq!(ip, Ipv4Addr::new(10, 0, 0, 7));
+    }
+
+    #[test]
+    fn accepts_only_an_answer_with_our_id_from_the_queried_port() {
+        let p = response("kbd.local", [10, 0, 0, 7]); // id 7
+        let from = |port| SocketAddr::from(([10, 0, 0, 7], port));
+        assert_eq!(accept(&p, from(5353), 7, 5353, "kbd.local"), Some(Ipv4Addr::new(10, 0, 0, 7)));
+        assert_eq!(accept(&p, from(5353), 8, 5353, "kbd.local"), None, "wrong id");
+        assert_eq!(accept(&p, from(40000), 7, 5353, "kbd.local"), None, "wrong port");
+        assert_eq!(accept(&p[..1], from(5353), 7, 5353, "kbd.local"), None, "too short for an id");
+    }
+
+    /// A spoofer that answers first, from the wrong port and with the wrong
+    /// id, loses to the real responder.
+    #[test]
+    fn ignores_spoofed_replies_and_waits_for_the_real_one() {
+        let responder = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let spoofer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = responder.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (_, from) = responder.recv_from(&mut buf).unwrap();
+            let mut fake = response("space_keyboard.local", [6, 6, 6, 6]);
+            fake[..2].copy_from_slice(&buf[..2]);
+            spoofer.send_to(&fake, from).unwrap(); // right id, wrong port
+            fake[0] ^= 0xFF;
+            responder.send_to(&fake, from).unwrap(); // right port, wrong id
+            let mut real = response("space_keyboard.local", [10, 0, 0, 7]);
+            real[..2].copy_from_slice(&buf[..2]);
+            responder.send_to(&real, from).unwrap();
         });
         let ip = query_to("space_keyboard.local", dest, Duration::from_secs(2)).unwrap();
         assert_eq!(ip, Ipv4Addr::new(10, 0, 0, 7));
