@@ -198,6 +198,10 @@ struct Slot {
     announced: bool,
     /// Whether the picture matches a no-signal reference (ADR 0014).
     reference: reference::Debounce,
+    /// The smallest this input's picture was drawn in the last paint, in
+    /// screen pixels per texel; decides its mip levels (`gpu_video::mip_levels`).
+    /// A `Cell` because painting borrows the app immutably.
+    drawn_scale: std::cell::Cell<Option<f32>>,
 }
 
 impl Slot {
@@ -214,6 +218,7 @@ impl Slot {
             last_logged: None,
             announced: false,
             reference: reference::Debounce::default(),
+            drawn_scale: std::cell::Cell::new(None),
         };
         slot.attach(device, ctx, now);
         slot
@@ -324,6 +329,10 @@ pub struct Beam {
     /// --hud: repaints per second, and when the count started.
     ui_fps: f32,
     ui_frames: (u32, Instant),
+    /// --hud: time spent in `ui()` (uploads included, egui's own painting
+    /// not), summed and counted since `ui_frames` started; and its mean.
+    ui_busy: (Duration, u32),
+    ui_busy_ms: f32,
     report_count: u64,
     /// Origin of the millisecond clock the health policy runs on.
     epoch: Instant,
@@ -424,6 +433,8 @@ impl Beam {
             logo: Logo::load(&cc.egui_ctx),
             ui_fps: 0.0,
             ui_frames: (0, Instant::now()),
+            ui_busy: (Duration::ZERO, 0),
+            ui_busy_ms: 0.0,
             report_count: 0,
             epoch: Instant::now(),
             last_health_summary: 0.0,
@@ -693,6 +704,16 @@ impl Beam {
     fn update_frames(&mut self, ctx: &egui::Context, eframe_frame: &mut eframe::Frame) {
         let now = Instant::now();
         let forced = self.flags.no_signal;
+        // Picker tiles and the settings' input list draw these textures at
+        // ~1/30 size: the whole chain. Otherwise as many levels as the last
+        // paint drew each input small; never drawn yet, the whole chain.
+        let tiles = self.dropdown_open || self.settings_pane.is_some();
+        let mut levels: HashMap<String, u32> = HashMap::new();
+        for (id, slot) in &self.slots {
+            let scale = slot.drawn_scale.take();
+            let n = if tiles { gpu_video::MAX_LEVELS } else { scale.map_or(gpu_video::MAX_LEVELS, gpu_video::mip_levels) };
+            levels.insert(id.clone(), n);
+        }
         for (id, slot) in &mut self.slots {
             let Some(stream) = &slot.stream else { continue };
             let frame = stream.latest();
@@ -729,7 +750,9 @@ impl Beam {
                                     },
                                 };
                                 if let Some(tex) = tex {
-                                    unsafe { tex.update(&gl, conv, bytes, f.width(), f.height()) };
+                                    let n = levels.get(id).copied().unwrap_or(gpu_video::MAX_LEVELS);
+                                    let cost = unsafe { tex.update(&gl, conv, bytes, f.width(), f.height(), n) };
+                                    slot.stats.upload(cost.cpu, cost.gpu_ms);
                                     slot.texture = Some(VideoTexture::Gpu {
                                         id: tex.id,
                                         size: vec2(tex.size[0] as f32, tex.size[1] as f32),
@@ -763,12 +786,21 @@ impl Beam {
                 // watching it.
                 if self.flags.hud && self.report_count.is_multiple_of(5) {
                     let size = frame.as_ref().map_or((0, 0), |f| (f.width(), f.height()));
-                    log_info!("[Render] {} {}x{}: {} · ui {:.0} fps · {} skipped in total",
-                        short_id(id), size.0, size.1, report.line(), self.ui_fps, slot.stats.total_skipped);
+                    let mips = self.gpu_textures.get(id).map_or_else(String::new, |t| format!(" · mips {}", t.levels()));
+                    log_info!("[Render] {} {}x{}: {}{mips} · ui {:.0} fps, {:.1} ms in ui() · {} skipped in total",
+                        short_id(id), size.0, size.1, report.line(), self.ui_fps, self.ui_busy_ms, slot.stats.total_skipped);
                 }
             }
             if let Some(f) = fresh {
                 slot.shown_seq = f.seq;
+            }
+        }
+        // Pictures not updated this frame -- frozen, or a still in a picker
+        // tile -- may now be drawn smaller than their levels allow.
+        if let Some(gl) = eframe_frame.gl() {
+            for (id, tex) in &mut self.gpu_textures {
+                let n = if tiles { gpu_video::MAX_LEVELS } else { levels.get(id).copied().unwrap_or(0) };
+                unsafe { tex.ensure_levels(gl, n) };
             }
         }
     }
@@ -1224,6 +1256,8 @@ impl Beam {
         let ([u0, v0], [u1, v1]) = crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv);
         let size = tex.size_vec2() * vec2(u1 - u0, v1 - v0);
         let scale = (half.width() / size.x).min(half.height() / size.y);
+        let px_scale = scale * painter.ctx().pixels_per_point();
+        slot.drawn_scale.set(Some(slot.drawn_scale.get().map_or(px_scale, |s| s.min(px_scale))));
         let fit = Rect::from_center_size(half.center(), size * scale);
         painter.image(tex.id(), fit, Rect::from_min_max(pos2(u0, v0), pos2(u1, v1)), Color32::WHITE.gamma_multiply(opacity));
     }
@@ -1292,8 +1326,11 @@ impl Beam {
         for (i, half) in halves {
             let Some(slot) = self.sides[i].as_ref().and_then(|id| self.slots.get(id)) else { continue };
             let size = slot.stream.as_ref().and_then(Stream::latest).map_or((0, 0), |f| (f.width(), f.height()));
-            let stats = slot.stats.last.map_or_else(|| "measuring…".to_owned(), |r| r.line());
-            let text = format!("{}x{} · {stats} · ui {:.0} fps", size.0, size.1, self.ui_fps);
+            // Where the time goes on a second line, so the halves' lines
+            // stay inside their halves.
+            let stats = slot.stats.last.map_or_else(|| "measuring…".to_owned(), |r| r.line().replacen(" · upload", "\nupload", 1));
+            let mips = self.sides[i].as_ref().and_then(|id| self.gpu_textures.get(id)).map_or_else(String::new, |t| format!(" · mips {}", t.levels()));
+            let text = format!("{}x{} · {stats}{mips} · ui {:.0} fps {:.1} ms", size.0, size.1, self.ui_fps, self.ui_busy_ms);
             hud_line(painter, half.left_top() + vec2(12.0, 12.0), &text);
         }
     }
@@ -1738,6 +1775,8 @@ impl eframe::App for Beam {
         if since >= Duration::from_secs(1) {
             self.ui_fps = self.ui_frames.0 as f32 / since.as_secs_f32();
             self.ui_frames = (0, now);
+            self.ui_busy_ms = self.ui_busy.0.as_secs_f32() * 1000.0 / self.ui_busy.1.max(1) as f32;
+            self.ui_busy = (Duration::ZERO, 0);
         }
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -1819,6 +1858,9 @@ impl eframe::App for Beam {
                 self.capture_reference(&id);
             }
         }
+
+        self.ui_busy.0 += now.elapsed();
+        self.ui_busy.1 += 1;
 
         // Animate the board and savers; capture threads request repaints for
         // new frames themselves.

@@ -65,7 +65,8 @@ pub mod wmf {
                 },
                 KernelStreaming::GUID_NULL,
                 MediaFoundation::{
-                    IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample,
+                    IMF2DBuffer, IMFActivate, IMFAttributes, IMFMediaBuffer, IMFMediaSource,
+                    IMFMediaType, IMFSample,
                     IMFSourceReader,
                     MFCreateAttributes, MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources,
                     MFShutdown, MFStartup, MFSTARTUP_NOSOCKET, MF_API_VERSION,
@@ -442,6 +443,89 @@ pub mod wmf {
         /// MF sample timestamps are relative to stream start, so
         /// `stream_epoch + sample_time` gives us an absolute wallclock.
         stream_epoch: Option<Duration>,
+        /// PATCHED (Beam): the buffer the last `raw_bytes` slice points into,
+        /// locked until the next call (or stop/drop) so the slice can borrow
+        /// it instead of being copied into a fresh `Vec`, and its sample.
+        held: Option<Held>,
+    }
+
+    /// PATCHED (Beam): a lent frame. The sample is kept alive with its
+    /// locked buffer: capture pipelines recycle samples through tracked
+    /// sample pools, and once the sample's last reference goes its buffer
+    /// can be refilled with the next frame while the caller still reads the
+    /// slice. Fields drop in declaration order, so `Unlock` runs before the
+    /// sample is released.
+    struct Held {
+        _lock: LockedBuffer,
+        _sample: IMFSample,
+    }
+
+    /// PATCHED (Beam): a locked media buffer, unlocked on drop.
+    ///
+    /// A 2D buffer is locked with `Lock2D` when its rows are packed (pitch
+    /// times height is its contiguous length): `IMFMediaBuffer::Lock` on a 2D
+    /// buffer may allocate and copy a contiguous version, which Microsoft's
+    /// docs say to avoid. Anything else is locked with plain `Lock`.
+    enum LockedBuffer {
+        Plain(IMFMediaBuffer),
+        TwoD(IMF2DBuffer),
+    }
+
+    impl LockedBuffer {
+        /// Lock `buffer`; returns the lock and the frame's bytes. `height` is
+        /// the negotiated frame height, only used to decide whether a 2D
+        /// buffer is packed.
+        ///
+        /// # Safety
+        /// The slice is valid until the returned lock is dropped.
+        unsafe fn lock(
+            buffer: IMFMediaBuffer,
+            height: u32,
+        ) -> Result<(Self, *const u8, usize), NokhwaError> {
+            unsafe {
+                if let Ok(two_d) = buffer.cast::<IMF2DBuffer>() {
+                    let mut scanline0 = std::ptr::null_mut::<u8>();
+                    let mut pitch = 0i32;
+                    if two_d.Lock2D(&mut scanline0, &mut pitch).is_ok() {
+                        let packed = two_d.GetContiguousLength().ok().filter(|&len| {
+                            pitch > 0 && height > 0 && u64::from(pitch as u32) * u64::from(height) == u64::from(len)
+                        });
+                        match packed {
+                            Some(len) if !scanline0.is_null() && len > 0 => {
+                                return Ok((LockedBuffer::TwoD(two_d), scanline0, len as usize));
+                            }
+                            _ => {
+                                let _ = two_d.Unlock2D();
+                            }
+                        }
+                    }
+                }
+                let mut start = std::ptr::null_mut::<u8>();
+                let mut len = 0u32;
+                buffer
+                    .Lock(&mut start, None, Some(&mut len))
+                    .map_err(|why| NokhwaError::ReadFrameError(why.to_string()))?;
+                let locked = LockedBuffer::Plain(buffer);
+                if start.is_null() {
+                    return Err(NokhwaError::ReadFrameError("Buffer Pointer Null".to_string()));
+                }
+                if len == 0 {
+                    return Err(NokhwaError::ReadFrameError("Buffer Size is 0".to_string()));
+                }
+                Ok((locked, start, len as usize))
+            }
+        }
+    }
+
+    impl Drop for LockedBuffer {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = match self {
+                    LockedBuffer::Plain(b) => b.Unlock(),
+                    LockedBuffer::TwoD(b) => b.Unlock2D(),
+                };
+            }
+        }
     }
 
     impl MediaFoundationDevice {
@@ -527,6 +611,7 @@ pub mod wmf {
                         device_format: CameraFormat::default(),
                         source_reader,
                         stream_epoch: None,
+                        held: None,
                     })
                 }
                 CameraIndex::String(s) => {
@@ -1150,6 +1235,9 @@ pub mod wmf {
         }
 
         pub fn raw_bytes(&mut self) -> Result<(Cow<'_, [u8]>, Option<Duration>), NokhwaError> {
+            // PATCHED (Beam): hand the last frame's buffer back to the
+            // reader before waiting for the next one.
+            self.held = None;
             let mut imf_sample: Option<IMFSample> = match unsafe { MFCreateSample() } {
                 Ok(sample) => Some(sample),
                 Err(why) => {
@@ -1201,39 +1289,21 @@ pub mod wmf {
                 Err(why) => return Err(NokhwaError::ReadFrameError(why.to_string())),
             };
 
-            let mut buffer_valid_length = 0;
-            let mut buffer_start_ptr = std::ptr::null_mut::<u8>();
-
-            if let Err(why) =
-                unsafe { buffer.Lock(&mut buffer_start_ptr, None, Some(&mut buffer_valid_length)) }
-            {
-                return Err(NokhwaError::ReadFrameError(why.to_string()));
-            }
-
-            if buffer_start_ptr.is_null() {
-                return Err(NokhwaError::ReadFrameError(
-                    "Buffer Pointer Null".to_string(),
-                ));
-            }
-
-            if buffer_valid_length == 0 {
-                return Err(NokhwaError::ReadFrameError("Buffer Size is 0".to_string()));
-            }
-
-            let mut data_slice = Vec::with_capacity(buffer_valid_length as usize);
-
-            unsafe {
-                // Copy pointer because we're bout to drop IMFSample
-                data_slice.extend_from_slice(std::slice::from_raw_parts_mut(
-                    buffer_start_ptr,
-                    buffer_valid_length as usize,
-                ) as &[u8]);
-            }
-
-            Ok((Cow::from(data_slice), capture_ts))
+            // PATCHED (Beam): the original copied the locked buffer into a
+            // new Vec every frame (16.6 MB at 3840x2160 YUY2, a fresh
+            // allocation each time) and never called Unlock. Now the buffer
+            // stays locked and the slice borrows it until the next call --
+            // the borrow on `&mut self` makes the caller give it back first --
+            // so the one copy is the caller's, into memory it reuses.
+            let height = self.device_format.resolution().height_y;
+            let (locked, start, len) = unsafe { LockedBuffer::lock(buffer, height)? };
+            self.held = Some(Held { _lock: locked, _sample: imf_sample });
+            let data = unsafe { from_raw_parts(start, len) };
+            Ok((Cow::Borrowed(data), capture_ts))
         }
 
         pub fn stop_stream(&mut self) {
+            self.held = None; // PATCHED (Beam): unlock before stopping.
             self.stream_epoch = None;
             self.is_open.set(false);
         }
@@ -1241,6 +1311,7 @@ pub mod wmf {
 
     impl Drop for MediaFoundationDevice {
         fn drop(&mut self) {
+            self.held = None; // PATCHED (Beam): unlock before the reader goes.
             // swallow errors
             unsafe {
                 if self

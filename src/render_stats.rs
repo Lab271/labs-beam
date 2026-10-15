@@ -12,6 +12,10 @@
 //! - **delay** -- from the frame being captured to its upload. Not glass to
 //!   glass (the paint and the display's scanout come after), but it is the
 //!   part this app controls.
+//! - **upload** -- per shown frame, what getting a YUY2 frame into its
+//!   texture cost: on the UI thread (cpu), and on the GPU from a timer query
+//!   (gpu: upload, conversion and mipmaps). Absent for RGBA frames, which
+//!   egui uploads itself.
 
 use std::time::{Duration, Instant};
 
@@ -23,6 +27,10 @@ pub struct Report {
     pub shown_fps: f32,
     pub skipped: u64,
     pub delay_ms: f32,
+    /// Mean UI-thread time of a GPU upload, if any were made.
+    pub upload_ms: Option<f32>,
+    /// Mean GPU time of an upload, if any timer query came back.
+    pub gpu_ms: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -34,6 +42,10 @@ pub struct RenderStats {
     skipped: u64,
     delay: Duration,
     delay_n: u32,
+    upload: Duration,
+    upload_n: u32,
+    gpu_ms: f32,
+    gpu_n: u32,
     pub total_skipped: u64,
     pub last: Option<Report>,
 }
@@ -48,6 +60,10 @@ impl RenderStats {
             skipped: 0,
             delay: Duration::ZERO,
             delay_n: 0,
+            upload: Duration::ZERO,
+            upload_n: 0,
+            gpu_ms: 0.0,
+            gpu_n: 0,
             total_skipped: 0,
             last: None,
         }
@@ -70,6 +86,16 @@ impl RenderStats {
         self.delay_n += 1;
     }
 
+    /// What the last shown frame's GPU upload cost (`gpu_video::UploadCost`).
+    pub fn upload(&mut self, cpu: Duration, gpu_ms: Option<f32>) {
+        self.upload += cpu;
+        self.upload_n += 1;
+        if let Some(ms) = gpu_ms {
+            self.gpu_ms += ms;
+            self.gpu_n += 1;
+        }
+    }
+
     /// Close the window once a second; returns the new report when it does.
     pub fn tick(&mut self, now: Instant) -> Option<Report> {
         let start = self.window_start?;
@@ -83,6 +109,8 @@ impl RenderStats {
             shown_fps: self.shown.saturating_sub(1) as f32 / secs,
             skipped: self.skipped,
             delay_ms: self.delay.as_secs_f32() * 1000.0 / self.delay_n.max(1) as f32,
+            upload_ms: (self.upload_n > 0).then(|| self.upload.as_secs_f32() * 1000.0 / self.upload_n as f32),
+            gpu_ms: (self.gpu_n > 0).then(|| self.gpu_ms / self.gpu_n as f32),
         };
         // The next window starts at the last frame, so no interval is lost.
         // That frame opens the window as a fence post for the rates; its
@@ -93,6 +121,7 @@ impl RenderStats {
         self.skipped = 0;
         self.delay = Duration::ZERO;
         self.delay_n = 0;
+        (self.upload, self.upload_n, self.gpu_ms, self.gpu_n) = (Duration::ZERO, 0, 0.0, 0);
         self.last = Some(report);
         Some(report)
     }
@@ -100,10 +129,17 @@ impl RenderStats {
 
 impl Report {
     pub fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "source {:.1} fps · shown {:.1} fps · skipped {} · delay {:.1} ms",
             self.source_fps, self.shown_fps, self.skipped, self.delay_ms
-        )
+        );
+        if let Some(cpu) = self.upload_ms {
+            line += &format!(" · upload {cpu:.1} ms cpu");
+            if let Some(gpu) = self.gpu_ms {
+                line += &format!(" {gpu:.1} ms gpu");
+            }
+        }
+        line
     }
 }
 
@@ -144,6 +180,24 @@ mod tests {
         assert!((r.shown_fps - 30.0).abs() < 0.5, "{r:?}");
         assert!((r.source_fps - 60.0).abs() < 0.5, "{r:?}");
         assert_eq!(r.skipped, 30);
+    }
+
+    #[test]
+    fn upload_cost_is_averaged_per_window() {
+        let t0 = Instant::now();
+        let mut s = RenderStats::new();
+        s.shown(t0, 1, 0, t0);
+        s.upload(Duration::from_millis(2), Some(3.0));
+        s.shown(t0, 2, 1, t0);
+        s.upload(Duration::from_millis(4), None);
+        let r = s.tick(t0 + WINDOW).expect("a full window");
+        assert!((r.upload_ms.unwrap() - 3.0).abs() < 0.01, "{r:?}");
+        assert_eq!(r.gpu_ms, Some(3.0));
+        assert!(r.line().ends_with("upload 3.0 ms cpu 3.0 ms gpu"), "{}", r.line());
+        // The next window starts empty: no uploads, nothing reported.
+        let r = s.tick(t0 + WINDOW * 2).expect("a second window");
+        assert_eq!((r.upload_ms, r.gpu_ms), (None, None));
+        assert!(!r.line().contains("upload"));
     }
 
     #[test]
