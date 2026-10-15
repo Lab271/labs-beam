@@ -49,3 +49,19 @@ masked key, and the legend rows. The chips read `Left / PgUp`: egui's
 default fonts have no arrow glyphs. A loopback test checks the header and
 the 200/401 handling. Still to do: confirm `.local` resolves on the wall,
 and the presenter debug overlay.
+
+**mDNS fallback (#5).** On 2026-10-14 the wall's resolver could not find
+`space_keyboard.local`, with the ESP32 switched off, so it is untested
+rather than failed. `space_keyboard` is not a valid host label (underscore),
+which Chromium tolerated and Windows may not. So for an `http` URL whose
+host ends in `.local`, the worker gives the OS resolver 1 s; if it fails,
+`mdns.rs` sends a one-shot `A` query to 224.0.0.251:5353 from an ephemeral
+port (RFC 6762 5.1; hand-rolled, no crate, nothing checks label syntax),
+waits 1 s (sent twice), and the press goes to the IP with the original
+`Host` header. The firmware's `MDNS.begin("space_keyboard")` answers `A`
+queries for its hostname, and ESP-IDF's responder answers one-shot queries
+by unicast. The address is used for 120 s (the ESP32's `A` TTL); after that,
+or after a press to it fails, the next press asks mDNS first. Still no retry
+of a press. IPs, non-`.local` names and `https` behave as before. Each step
+logs a `[RemoteKey] <host>: ...` line; a press sent this way logs
+`[RemoteKey] <url> via <ip> -> HTTP <status>`.
