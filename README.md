@@ -110,7 +110,7 @@ What the import from Electron carries over:
   inputs by the device path (Windows) or AVFoundation's `uniqueID` (macOS),
   so a name stays with its card across restarts.
 
-## Headless screenshots
+## Headless screenshots and review variables
 
 `screencapture` needs Screen Recording permission; Beam reads its own
 framebuffer instead:
@@ -119,8 +119,18 @@ framebuffer instead:
 BEAM_SCREENSHOT=out.png BEAM_OPEN=dropdown cargo run -- --mock
 ```
 
-`BEAM_OPEN` takes `dropdown`, `legend`, `settings`, or `settings:<pane>`.
-The other hooks are documented in `src/review.rs`.
+Every `BEAM_*` variable there is. The review ones are read only when
+`BEAM_SCREENSHOT` is set (`src/review.rs`):
+
+| Variable | Meaning |
+|---|---|
+| `BEAM_SCREENSHOT=PATH` | Render, save a PNG of the window to PATH, quit. A review run: settings are neither read nor written, there is no single-instance lock, no updater and no audio engine, and the OS volume is simulated. |
+| `BEAM_SCREENSHOT_AFTER=MS` | Delay before the capture; default 2500. |
+| `BEAM_OPEN=...` | Pins a panel open, since there is no pointer to hover with: `dropdown`, `legend`, `settings` (Inputs), `settings:layout`, `settings:remote`, `settings:screensavers`, `settings:artnet`. Any other `settings:...` opens Inputs. |
+| `BEAM_CAPTURE_REFERENCE=MS` | MS after start, captures a no-signal reference of the left half's input, to check detection end to end with `--mock`. Set `BEAM_SCREENSHOT_AFTER` later than this. |
+| `BEAM_ORPHANED_REFERENCES=1` | Any value. Seeds two reference sets for devices that are not connected, to show Settings > Inputs' orphan section. |
+| `BEAM_PBO=0` | Any run, no `BEAM_SCREENSHOT` needed: upload YUY2 without a pixel buffer object, to compare (`src/gpu_video.rs`). |
+| `BEAM_MDNS_NAME`, `BEAM_MDNS_IP` | Only for the ignored test `cargo test live_mdns -- --ignored --nocapture`: the name to resolve (default `space_keyboard.local`) and the IP to expect (`src/mdns.rs`). |
 
 ## Screensavers on the GPU
 

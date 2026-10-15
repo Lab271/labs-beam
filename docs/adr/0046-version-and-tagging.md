@@ -44,8 +44,7 @@ at 2.13.0 and missed 2.14-2.19 once).
 stays `0.0.0` in git and the release workflow writes the version into
 `Cargo.toml` and `Cargo.lock` at build time (both, for the lock-file reason
 above). There is no bump commit, so no protected-branch dance. Tags are
-`egui-v*` so they never become the Electron workflow's baseline -- which
-needed `git describe --match 'v[0-9]*'` in `release.yml`.
+`v*`.
 
 Decide whether the egui app should rejoin VERSION when it replaces Electron.
 A rewrite traditionally starts a new major and a new CHANGELOG section, as

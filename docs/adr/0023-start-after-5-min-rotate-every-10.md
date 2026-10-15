@@ -38,7 +38,7 @@ the screensaver. **The code does not**: only shake, `V` or signal restore do.
 
 **Keep** the timings and never-repeat rule. Prototype: 5 min delay, 10 min
 rotation, `index_except` never repeats (tested), `V` and `+`/`-`. Missing:
-the crossfade, `is_available`, and shake.
+the crossfade and shake (`is_available` is ported, see [0021](0021-screensaver-registry-contract.md)).
 
 **Decide dismissal** before porting it: either the guide is right (any input
 dismisses) or the code is (shake only, so a nudged mouse or a passing touch

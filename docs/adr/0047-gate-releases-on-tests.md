@@ -40,11 +40,11 @@ CI never packages, so packaging breaks surface only at release (#86).
 
 ## Porting to egui
 
-**Keep.** Prototype: an `egui` job in `ci.yml` runs `cargo test --locked` and
-a release build on macOS; `release-egui.yml` runs the tests before each
-platform's build and builds the installers on every PR that touches the app
--- which closes the "packaging only breaks at release" gap. Missing:
-`cargo clippy -D warnings` as the lint gate (the prototype is clippy-clean
-but CI does not enforce it), a pinned `rust-toolchain.toml` used by every
-workflow, and a JUnit summary (`cargo nextest`). `rustfmt` is a fresh choice:
+**Keep.** Prototype: the `Test` job in `ci.yml` runs on macOS and Windows,
+with `cargo clippy --all-targets --locked -- -D warnings` and
+`cargo test --locked`, on a cached build; `release.yml` runs the tests before
+each platform's build and packages the installers on every PR -- which closes
+the "packaging only breaks at release" gap. Missing: a pinned
+`rust-toolchain.toml` used by every workflow, and a JUnit summary
+(`cargo nextest`). `rustfmt` is a fresh choice:
 the "don't reformat" constraint does not apply to new code.

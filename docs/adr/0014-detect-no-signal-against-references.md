@@ -78,7 +78,7 @@ device in flight, none at all for a device without references. References
 stay in Electron's `noSignalReferences` shape in settings.json, so either
 app reads the other's captures. The Inputs pane has a count, "Capture from
 left/right half" and Clear per input. Checked end to end with `--mock` and
-`INPUT_VIEWER_CAPTURE_REFERENCE`: the matched half shows the board, the
+`BEAM_CAPTURE_REFERENCE`: the matched half shows the board, the
 other stays live.
 
 Orphans (#12): Settings > Inputs lists reference sets whose device is not

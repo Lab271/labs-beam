@@ -39,9 +39,10 @@ Layout panes; autosave; the Key column rules; names trimmed on leaving the
 field; a start-up choice with "the inputs last on screen" as the cleared
 state; a live status line and dot per input; the wall diagram to scale,
 drawn by the same geometry code as the wall; the wall itself follows the
-sliders live. Missing: the No-signal column
-([0014](0014-detect-no-signal-against-references.md)), Remote keyboard and
-Art-Net panes, and "still on the wall until you switch" (in the prototype a
+sliders live. The No-signal column
+([0014](0014-detect-no-signal-against-references.md)) and the Remote keyboard,
+Screensavers and Art-Net panes are done. Missing: "still on the wall until
+you switch" (in the prototype a
 disabled input on screen goes to no-signal immediately). The `innerHTML`
 concern does not exist in egui.
 

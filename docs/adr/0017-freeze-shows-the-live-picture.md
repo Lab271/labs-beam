@@ -34,4 +34,4 @@ twice.
 **Adapt:** natively, freeze is "stop uploading new textures". The picture
 cannot differ from the live one because it **is** the live one, drawn by the
 same code. Prototype: done (`update_frames` skips the upload while frozen,
-a FROZEN badge shows). Missing: the 1 s LIVE flash on unfreeze.
+a FROZEN badge shows). The 1 s LIVE flash on unfreeze is done (`LIVE_FOR` in `app.rs`).
