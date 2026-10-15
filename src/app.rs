@@ -344,8 +344,9 @@ impl Beam {
         // theme would put white panels over the picture.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         // eframe restores the remembered window over the builder's size, so
-        // --window is applied once the window exists.
-        if let Some([w, h]) = flags.window {
+        // --window is applied once the window exists (unless --fullscreen
+        // overrides it; main.rs then asks for fullscreen instead).
+        if let (Some([w, h]), false) = (flags.window, flags.fullscreen == Some(true)) {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(w, h)));
         }
         let review = Review::from_env();
