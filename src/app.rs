@@ -283,6 +283,8 @@ pub struct Beam {
     last_activity: Instant,
     toast: Option<(String, Instant)>,
     board_since: [Option<Instant>; 2],
+    /// When each side went dark, for the board's DOWN row (ADR 0019). Kept in `logic`, so it counts while the window is covered.
+    down_since: [Option<Instant>; 2],
     wall_dark_since: Option<Instant>,
     saver: Option<Screensaver>,
     saver_on_demand: bool,
@@ -376,6 +378,7 @@ impl Beam {
             last_activity: Instant::now(),
             toast: None,
             board_since: [None, None],
+            down_since: [None, None],
             wall_dark_since: None,
             saver: None,
             saver_on_demand: false,
@@ -734,6 +737,12 @@ impl Beam {
     /// stream -- those are reopened by the health policy and stay black
     /// meanwhile; only reference detection (ADR 0014, not ported) turns a
     /// live-but-dark card into the board.
+    fn update_down_clocks(&mut self, now: Instant) {
+        for i in 0..2 {
+            self.down_since[i] = down_clock(self.down_since[i], self.side_no_signal(i), now);
+        }
+    }
+
     fn side_no_signal(&self, i: usize) -> bool {
         if self.flags.no_signal {
             return true;
@@ -1043,9 +1052,11 @@ impl Beam {
             let dip = &self.dips[i];
             if self.side_no_signal(i) && dip.fading().is_none() {
                 let since = *self.board_since[i].get_or_insert(now);
-                let label = self.label_of(self.sides[i].as_ref());
-                screensaver::paint_split_flap(&clipped, half,
-                    &["NO SIGNAL", &label], now.duration_since(since).as_secs_f32());
+                let down = self.down_since[i].map(|t| now.saturating_duration_since(t));
+                let rows = screensaver::board_rows(&self.label_of(self.sides[i].as_ref()), down);
+                let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+                screensaver::paint_split_flap(&clipped, half, &rows, Some(screensaver::PRESENTER_BOOTH),
+                    now.duration_since(since).as_secs_f32());
             } else {
                 self.board_since[i] = None;
                 // While a dip fades, the outgoing input; then the new one.
@@ -1299,6 +1310,12 @@ fn cursor_hidden(idle: Duration, panels_open: bool) -> bool {
     !panels_open && idle >= CURSOR_IDLE
 }
 
+/// ADR 0019: stamped on the transition into no-signal only -- never restarted
+/// while dark -- and cleared when signal returns.
+fn down_clock(since: Option<Instant>, dark: bool, now: Instant) -> Option<Instant> {
+    if dark { Some(since.unwrap_or(now)) } else { None }
+}
+
 /// Keep the display on (and the machine out of idle sleep) while the app
 /// runs. Electron relied on the wall's power plan; a changed power plan or a
 /// Windows update resetting it would blank the wall after the timeout.
@@ -1536,6 +1553,7 @@ impl eframe::App for Beam {
         if let Some(last) = self.remote.as_ref().and_then(remote_key::Sender::poll) {
             self.remote_last = Some(last);
         }
+        self.update_down_clocks(Instant::now());
         self.store.tick(&self.settings);
         // Wake up on our own: with every input stalled or failed no frames
         // arrive to request a repaint, and the reopen timers would never fire.
@@ -1747,5 +1765,25 @@ mod tests {
         assert_eq!(sides(Layout::Single, false), [Side::Both]);
         assert!(!picker_plan(Layout::Dual, true).1, "per-half pickers carry no key chips");
         assert!(picker_plan(Layout::Single, true).1);
+    }
+
+    #[test]
+    fn down_clock_starts_on_the_transition_into_no_signal() {
+        let t = Instant::now();
+        assert_eq!(down_clock(None, true, t), Some(t));
+        assert_eq!(down_clock(None, false, t), None);
+    }
+
+    #[test]
+    fn down_clock_is_not_restarted_while_dark() {
+        let t = Instant::now();
+        let later = t + Duration::from_secs(30);
+        assert_eq!(down_clock(Some(t), true, later), Some(t));
+    }
+
+    #[test]
+    fn down_clock_clears_when_signal_returns() {
+        let t = Instant::now();
+        assert_eq!(down_clock(Some(t), false, t + Duration::from_secs(5)), None);
     }
 }

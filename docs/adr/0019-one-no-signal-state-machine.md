@@ -46,6 +46,9 @@ card into the board -- so without it, a wall whose cards are dark at night
 shows black, never the board or a screensaver. That is today's Electron
 behaviour on the wall too, and a reason to settle D1 in
 [open-questions.md](open-questions.md).
-Missing: the DOWN line, and keeping the clock across a twin side (moot with
-one session per device). The board text is "NO SIGNAL / <label>" without the
-downtime.
+The DOWN row is done: `down_since` is stamped in `logic` on the transition
+into no-signal and never restarted while dark, so it counts while the window
+is covered; it is separate from `board_since` (the flip animation). The clock
+ticks every second, where Electron updated every 5-9 s. A side with no input
+shows "NO INPUT / NO SIGNAL / DOWN ...". Missing: keeping the clock across a
+twin side (moot with one session per device).
