@@ -7,7 +7,7 @@
 | **Area** | Signal |
 | **Evidence** | `content-box.js`; `renderer.js:1081-1127`; open: #316 (parked), #340 |
 | **egui verdict** | Keep, and reconsider the source |
-| **egui status** | Not started |
+| **egui status** | Partial |
 
 ## Context
 
@@ -57,3 +57,5 @@ paint call, and the freeze path gets it for free
 source resolution instead of inferring it from black bars. That is a KS
 property query, hard from Electron and ordinary from Rust. Check first that
 the query works while the app holds the card ([0006](0006-app-and-wall-setup-live-in-separate-repos.md)).
+
+**Detection is ported** (`crop.rs`, wired in `app.rs`). Reading the source resolution from the driver is #40; saved per-input boxes against false crops on dark content are #42.

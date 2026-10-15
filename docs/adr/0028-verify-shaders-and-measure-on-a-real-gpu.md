@@ -64,3 +64,6 @@ Keep the direct-call rule and the pixel checks; the prototype's
 Re-measure baselines and frame cost in the Rust build on the wall's NVIDIA
 driver: budgets tuned against ANGLE/Metal may not hold under desktop GL.
 Retire the backtick check once shaders live in `.frag` files.
+
+- No shader check exists yet: #41 is to compile every program and every supersample variant directly, check pixels, and run it in CI (most realistic: a Linux job on Mesa llvmpipe).
+- No saver has been measured on the wall's NVIDIA under desktop GL. #43 is the per-saver run with `--mock=2 --no-signal --hud` and a forced saver, and it asks for a per-saver frame-time log line.

@@ -49,3 +49,5 @@ GL setup fails (`plasma::failed()`). `is_available` is ported (Weather only, `sc
 order that matches the Electron registry, and `stop()` releasing GL
 resources (the prototype keeps compiled programs for the context's life,
 deliberately, to avoid recompiling).
+
+The DVD Logo fallback stays painter-only, because GPU savers report failure when the post chain fails; any GL DVD Logo (#48) must fall back to it.

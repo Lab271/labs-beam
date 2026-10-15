@@ -45,3 +45,5 @@ same capture path as a camera; the single seam is `side_no_signal()`. The
 main/renderer forwarding split disappears. The prototype adds three
 dev-only flags -- `--screensaver=NAME`, `--test-pattern[=WxH@FPS]` and
 `--hud` -- documented in its README.
+
+Test runs never read settings, so a settings-based developer mode needs test runs to imply it, or a `--developer` flag (#39).

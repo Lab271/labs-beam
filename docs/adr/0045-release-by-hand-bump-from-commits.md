@@ -45,3 +45,5 @@ explicit `bump` input; a no-bump run fails loudly rather than building and
 discarding. With fewer runtime security updates in a native binary the
 Dependabot gap matters less, but `chore(deps)` on a Cargo dependency with a
 security fix still needs a manual patch release.
+
+Beam's bump regex has the same gap as Electron: `chore(deps)` gives `none` and the run fails loudly. Settle it with the Dependabot commit prefix or the regex (#44).

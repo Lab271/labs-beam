@@ -67,6 +67,9 @@ platform in the name (`InputViewerEgui-windows-Setup.exe`,
 so the two platforms share one release without colliding. **Not yet
 tested:** publishing, installing, and an update from one release to the next.
 
+- A silent update path means a bad release reaches the wall without anyone seeing it (#45).
+- An end-to-end macOS update is still untested (#46, after #1 and #2).
+
 ## Decided 2026-10-13
 
 D3: **silent**. The app checks and downloads in the background, never shows

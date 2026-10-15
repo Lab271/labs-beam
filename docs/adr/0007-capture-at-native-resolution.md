@@ -65,3 +65,5 @@ a low rung of the ladder, and the current rate read as the denominator.
 Before the patch the cards delivered ~13 fps; after it they negotiate 60.
 Still missing: BGRA-only devices (OBS Virtual Camera) fail in nokhwa's macOS
 backend.
+
+The negotiated capture format is logged (`capture.rs`, `[Video] <card> stream: ...`); the source resolution the card receives is not, and #40 would add it.

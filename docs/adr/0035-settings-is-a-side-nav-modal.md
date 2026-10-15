@@ -44,3 +44,5 @@ sliders live. Missing: the No-signal column
 Art-Net panes, and "still on the wall until you switch" (in the prototype a
 disabled input on screen goes to no-signal immediately). The `innerHTML`
 concern does not exist in egui.
+
+A developer-mode toggle (#39) would hide and disable unproven features; per-saver on/off is already in Settings -> Screensavers.

@@ -47,3 +47,6 @@ screen, `iSeed` passed to Plasma. **But it uses xorshift64\*, not mulberry32 +
 FNV-1a**, so an Electron seed does not reproduce in the egui app. Port
 mulberry32 if seeds should be shareable between the two -- they should,
 while both run.
+
+- Railyard (#38): train simulation and re-tiling advance by frame time with `MAX_DT`, so a seed replays the same run.
+- Railyard rolling stock (#47): train type, length and livery are chosen per train from the seed, within curated bounds.

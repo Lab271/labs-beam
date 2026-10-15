@@ -37,6 +37,9 @@ notarise if certificates exist. The JIT and library-validation entitlements
 are V8's and are not needed; the camera usage string is
 ([0051](0051-request-capture-permission-up-front.md)).
 
+- Velopack checks only size and SHA256 from a feed in the same release, so an update is trusted as far as the GitHub release is (#45).
+- A macOS N-1 to N update with the ad-hoc signature is still unconfirmed (#46).
+
 ## Decided 2026-10-13
 
 D6: **unsigned for now**, as Electron. SmartScreen warns on first install

@@ -38,3 +38,5 @@
 SPDX headers on every `.rs` file; `license = "Apache-2.0"` in `Cargo.toml`;
 crates from crates.io. Missing: the `cargo` ecosystem in `dependabot.yml`,
 and `cargo-deny` or `cargo-audit` in CI.
+
+When `dependabot.yml` for cargo is added, set `commit-message.prefix` so runtime updates bump a release (#44).
