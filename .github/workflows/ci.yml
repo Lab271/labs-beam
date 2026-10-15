@@ -3,14 +3,30 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
+
+# A new push to a pull request cancels its previous run; runs on main finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Kept identical in release.yml: rust-cache hashes CARGO_* variables into its
+# key, and both workflows share one cache per OS. No debug info in test builds:
+# smaller target dir, faster links, smaller cache.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
   # macOS and Windows, the two platforms Beam ships on. Not Linux: the camera
   # and windowing crates need system packages there, and nothing runs on it.
   # Windows also compiles the vendored, patched nokhwa Media Foundation
   # bindings (vendor/), which nothing else builds.
+  #
+  # The release build is not here: release.yml packages every pull request.
   test:
     name: Test (${{ matrix.os }})
     strategy:
@@ -21,11 +37,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
+      # Only main writes the cache (pull requests cannot read each other's),
+      # so every pull request starts from main's dependencies.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: beam
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Unit tests
         run: cargo test --locked
 
-      - name: Build
-        run: cargo build --release --locked
+      # On main only: compile the release dependencies too, so the cache this
+      # job saves also speeds up release.yml's packaging builds. The targets
+      # match what release.yml builds on a pull request.
+      - name: Warm the release cache
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo build --release --locked --target aarch64-apple-darwin
+          else
+            cargo build --release --locked --bins --example capture_rate
+          fi
