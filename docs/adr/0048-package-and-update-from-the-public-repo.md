@@ -67,7 +67,7 @@ platform in the name (`InputViewerEgui-windows-Setup.exe`,
 so the two platforms share one release without colliding. **Not yet
 tested:** publishing, installing, and an update from one release to the next.
 
-- A silent update path means a bad release reaches the wall without anyone seeing it (#45).
+- A silent update path means a bad release reaches the wall without anyone seeing it. What Velopack checks and what it leaves to the release: [0049](0049-builds-are-unsigned.md#what-an-update-is-checked-against-2026-10-45) (#45).
 - An end-to-end macOS update is still untested (#46, after #1 and #2).
 
 ## Decided 2026-10-13
@@ -80,3 +80,9 @@ Built: `update.rs` checks 3 s after start and every 6 h, downloads without
 asking, and applies on quit (`wait_exit_then_apply_updates`, no restart) or,
 after a kill, at the next start before the window opens
 (`get_update_pending_restart`). The only UI is a line in the Settings footer.
+
+What Velopack checks before applying, and the risk that leaves: the crate
+compares size and SHA256 against a feed from the same release, and the apply
+step checks nothing more. See
+[0049](0049-builds-are-unsigned.md#what-an-update-is-checked-against-2026-10-45)
+(#45).
