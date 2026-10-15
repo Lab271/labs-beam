@@ -96,7 +96,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0042](0042-test-mode-flags.md) | Test-mode flags reach every state without hardware, and say so loudly | Accepted | Keep | Done |
 | [0043](0043-keep-privileged-work-in-one-place.md) | Keep privileged work in one small, auditable place | Accepted | Drop the mechanism; keep the principle | N/A |
 | [0044](0044-a-bounded-log-file-is-the-operator-contract.md) | A bounded daily log file is the operators' evidence | Accepted | Keep | Done |
-| [0051](0051-request-capture-permission-up-front.md) | Ask for camera access before opening any capture | Accepted | Keep | Partial |
+| [0051](0051-request-capture-permission-up-front.md) | Ask for camera access before opening any capture | Accepted | Keep | Done |
 | [0052](0052-run-background-work-in-app-logic.md) | Run everything that must not stop in `App::logic`, not in `ui` | Accepted | Keep (egui-only decision) | Done |
 
 ### Delivery

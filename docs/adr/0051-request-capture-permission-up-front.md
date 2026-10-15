@@ -7,7 +7,7 @@
 | **Area** | Platform |
 | **Evidence** | `src/main/index.js:328-351`; `build/entitlements.mac.plist`; `renderer.js:865` |
 | **egui verdict** | Keep |
-| **egui status** | Partial |
+| **egui status** | Done |
 
 ## Context
 
@@ -30,7 +30,11 @@ The microphone prompt appears later, at the first audio capture.
 **Keep**, and ask for both. Prototype: `nokhwa_initialize` requests camera
 access before enumerating, and the bundled `Info.plist` carries
 `NSCameraUsageDescription` -- without it macOS kills a bundled app on its
-first camera access. Add `NSMicrophoneUsageDescription` and the microphone
-request with audio ([0009](0009-pair-audio-with-its-video-card.md)). Note
+first camera access. Done: `Info.plist` also carries
+`NSMicrophoneUsageDescription`, and `permissions::request_microphone` asks at
+startup next to the camera request. Audio inputs are gated until the prompt is
+answered (`Beam::mic_ready`); a denial is logged and ignored, and video is
+never gated. Mock and review runs never ask. Windows has nothing to ask
+([0009](0009-pair-audio-with-its-video-card.md)). Note
 that macOS attributes the grant to the launching app: run from a terminal
 that can show the prompt, or from the installed bundle.
