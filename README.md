@@ -141,13 +141,12 @@ activation never stalls the picture.
 motion test pattern in YUY2, the way the cards deliver 4K. `--hud` overlays,
 per half:
 
-- the source and shown frame rates;
-- frames skipped;
-- the delay from capture to upload;
-- for YUY2 inputs, on a second line: what an upload costs on the UI thread
-  (`cpu`) and on the GPU (`gpu`, upload + conversion + mipmaps, from a timer
-  query), and the mip levels generated (`mips`, 0 near 1:1);
-- the UI's frame rate and the time spent in `ui()`.
+- line 1: the source and shown frame rates, frames skipped, the delay from
+  capture to upload;
+- line 2: for YUY2 inputs, what an upload costs on the UI thread (`cpu`) and
+  on the GPU (`gpu`, upload + conversion + mipmaps, from a timer query), and
+  the mip levels generated (`mips`, 0 near 1:1); then the UI's frame rate and
+  the time spent in `ui()`.
 
 It also logs a `[Render]` line every 5 s. Camera inputs log a `[Video]` line
 every 120 frames: delivered fps, time waiting for the card, time copying.

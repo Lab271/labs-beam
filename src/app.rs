@@ -18,7 +18,7 @@ use crate::capture::{self, Device, Stream};
 use crate::gpu_video;
 use crate::flags::Flags;
 use crate::health::{self, Sample, Status, StreamHealth, limits as health_limits};
-use crate::render_stats::RenderStats;
+use crate::render_stats::{RenderStats, Report};
 use crate::logo::Logo;
 use crate::os_volume::{self, Control};
 use crate::reference;
@@ -1328,12 +1328,10 @@ impl Beam {
         for (i, half) in halves {
             let Some(slot) = self.sides[i].as_ref().and_then(|id| self.slots.get(id)) else { continue };
             let size = slot.stream.as_ref().and_then(Stream::latest).map_or((0, 0), |f| (f.width(), f.height()));
-            // Where the time goes on a second line, so the halves' lines
-            // stay inside their halves.
-            let stats = slot.stats.last.map_or_else(|| "measuring…".to_owned(), |r| r.line().replacen(" · upload", "\nupload", 1));
-            let mips = self.sides[i].as_ref().and_then(|id| self.gpu_textures.get(id)).map_or_else(String::new, |t| format!(" · mips {}", t.levels()));
-            let text = format!("{}x{} · {stats}{mips} · ui {:.0} fps {:.1} ms", size.0, size.1, self.ui_fps, self.ui_busy_ms);
-            hud_line(painter, half.left_top() + vec2(12.0, 12.0), &text);
+            let mips = self.sides[i].as_ref().and_then(|id| self.gpu_textures.get(id)).map(|t| t.levels());
+            let text = hud_text(size, slot.stats.last.as_ref(), mips, self.ui_fps, self.ui_busy_ms);
+            let max_width = (half.width() - 32.0).max(80.0);
+            hud_line(painter, half.left_top() + vec2(12.0, 12.0), &text, max_width);
         }
     }
 
@@ -1680,8 +1678,23 @@ fn panel_frame() -> egui::Frame {
         .outer_margin(8)
 }
 
-fn hud_line(painter: &egui::Painter, at: egui::Pos2, text: &str) {
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::monospace(14.0), Color32::from_rgb(120, 255, 140));
+/// The `--hud` text: always two lines, so it fits a half of a 1500 pt window.
+/// Line 1 is the size and the rates, line 2 the costs, mips and the UI's own timing.
+fn hud_text(size: (usize, usize), report: Option<&Report>, mips: Option<u32>, ui_fps: f32, ui_ms: f32) -> String {
+    let first = match report {
+        Some(r) => format!("{}x{} · {}", size.0, size.1, r.rates()),
+        None => format!("{}x{} · measuring…", size.0, size.1),
+    };
+    let mut second: Vec<String> = Vec::new();
+    second.extend(report.and_then(Report::costs));
+    second.extend(mips.map(|m| format!("mips {m}")));
+    second.push(format!("ui {ui_fps:.0} fps {ui_ms:.1} ms"));
+    format!("{first}\n{}", second.join(" · "))
+}
+
+/// Wraps at `max_width` as a backstop, so a line never runs past its half.
+fn hud_line(painter: &egui::Painter, at: egui::Pos2, text: &str, max_width: f32) {
+    let galley = painter.layout(text.to_owned(), FontId::monospace(14.0), Color32::from_rgb(120, 255, 140), max_width);
     let r = Rect::from_min_size(at, galley.size()).expand2(vec2(8.0, 4.0));
     painter.rect_filled(r, 4.0, Color32::from_black_alpha(200));
     painter.galley(at, galley, Color32::WHITE);
@@ -1924,6 +1937,31 @@ impl eframe::App for Beam {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hud_puts_timing_on_a_second_line_for_every_input() {
+        let mut r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 0, delay_ms: 1.0, upload_ms: None, gpu_ms: None };
+        let t = super::hud_text((1280, 720), Some(&r), None, 60.0, 3.0);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines.len(), 2, "{t}");
+        assert!(lines[1].starts_with("ui "), "{t}");
+        r.upload_ms = Some(1.0);
+        r.gpu_ms = Some(2.0);
+        let t = super::hud_text((3840, 2160), Some(&r), Some(1), 60.0, 3.0);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines.len(), 2, "{t}");
+        assert!(lines[1].starts_with("upload ") && lines[1].contains("mips 1"), "{t}");
+        assert_eq!(super::hud_text((0, 0), None, None, 60.0, 3.0).lines().count(), 2);
+    }
+
+    #[test]
+    fn hud_lines_fit_half_a_1500_point_window() {
+        let r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 9999, delay_ms: 999.9, upload_ms: Some(99.9), gpu_ms: Some(99.9) };
+        let t = super::hud_text((3840, 2160), Some(&r), Some(12), 120.0, 99.9);
+        for l in t.lines() {
+            assert!(l.chars().count() <= 80, "{} chars: {l}", l.chars().count());
+        }
+    }
+
     use super::*;
 
     fn devs(ids: &[&str]) -> Vec<Device> {
