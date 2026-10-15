@@ -5,8 +5,11 @@
 //! When the controls open, the enabled inputs with no open stream are swept one
 //! at a time: open the device, take one frame as a 256x144 still, release the
 //! device. At most one extra stream exists at any moment, a stream that is
-//! still closing counts, and a device is never opened again until the driver
-//! has had `REOPEN_RELEASE_MS` to see it closed (ADR 0013). When the wall
+//! still closing counts, and a device is never opened again until its capture
+//! thread has ended and the driver has had `REOPEN_RELEASE_MS` to see it closed
+//! (ADR 0013). That holds for streams the wall closes too (a slot dropped, a
+//! health reopen): they are stopped and handed to [`Sweep::close_for_wall`], and
+//! the gap counts from the thread ending, with a 5 s give-up. When the wall
 //! wants a device the sweep gives it up at once (ADR 0008).
 //!
 //! The state machine is generic over [`Probe`] so it is tested without a
@@ -101,13 +104,21 @@ pub struct Sweep<S: Probe> {
     queue: VecDeque<String>,
     current: Option<Job<S>>,
     closing: Vec<Job<S>>,
+    /// Streams the wall closed (a slot dropped, or a health reopen): their device
+    /// stays busy until the thread ends + `REOPEN_RELEASE_MS`, but they never hold
+    /// back the sweep's other devices (unlike `closing`).
+    wall_closing: Vec<Job<S>>,
     /// Per device, until when the driver is still letting go of it.
     released_until: HashMap<String, f64>,
 }
 
 impl<S: Probe> Sweep<S> {
     pub fn new() -> Self {
-        Self { queue: VecDeque::new(), current: None, closing: Vec::new(), released_until: HashMap::new() }
+        Self { queue: VecDeque::new(),
+            current: None,
+            closing: Vec::new(),
+            wall_closing: Vec::new(),
+            released_until: HashMap::new() }
     }
 
     /// Queue a sweep. Ignored, with `false`, while one is running: a second
@@ -129,6 +140,7 @@ impl<S: Probe> Sweep<S> {
     pub fn busy(&self, id: &str, now: f64) -> bool {
         self.current.as_ref().is_some_and(|j| j.id == id)
             || self.closing.iter().any(|j| j.id == id)
+            || self.wall_closing.iter().any(|j| j.id == id)
             || self.released_until.get(id).is_some_and(|&t| t > now)
     }
 
@@ -165,12 +177,39 @@ impl<S: Probe> Sweep<S> {
         }
     }
 
+    /// The wall closed this stream (a slot dropped, or a health reopen): stop it
+    /// and keep it here until its capture thread has ended, so the device is not
+    /// opened again, by the wall or the sweep, before then plus the release gap
+    /// (ADR 0013). Never blocks, and never holds back the sweep's other devices.
+    pub fn close_for_wall(&mut self, id: String, handle: S, now: f64) {
+        handle.stop();
+        self.wall_closing.push(Job { id, opened_at: now, handle });
+    }
+
     /// Forget closing jobs whose thread has ended, and those that have not
     /// after [`CLOSE_GIVE_UP_MS`]. Returns the ids given up on.
     pub fn reap(&mut self, now: f64) -> Vec<String> {
+        let (gave_up, done) = Self::reap_list(&mut self.closing, now);
+        for id in done {
+            self.note_released(&id, now);
+        }
+        gave_up
+    }
+
+    /// [`reap`](Self::reap), over the streams the wall closed.
+    pub fn reap_wall(&mut self, now: f64) -> Vec<String> {
+        let (gave_up, done) = Self::reap_list(&mut self.wall_closing, now);
+        for id in done {
+            self.note_released(&id, now);
+        }
+        gave_up
+    }
+
+    /// Remove the ended or given-up jobs. Returns `(given up, all removed)`.
+    fn reap_list(list: &mut Vec<Job<S>>, now: f64) -> (Vec<String>, Vec<String>) {
         let mut gave_up = Vec::new();
         let mut done = Vec::new();
-        self.closing.retain(|j| {
+        list.retain(|j| {
             let finished = j.handle.is_finished();
             if finished || now - j.opened_at >= CLOSE_GIVE_UP_MS {
                 if !finished {
@@ -182,10 +221,7 @@ impl<S: Probe> Sweep<S> {
                 true
             }
         });
-        for id in done {
-            self.note_released(&id, now);
-        }
-        gave_up
+        (gave_up, done)
     }
 
     pub fn timed_out(&self, now: f64) -> bool {
@@ -209,6 +245,12 @@ impl<S: Probe> Sweep<S> {
                 continue;
             }
             if self.busy(id, now) {
+                // Another queued device may be free: try it first, so one
+                // slow release does not hold up the whole sweep.
+                if self.queue.iter().skip(1).any(|o| !skip(o) && !self.busy(o, now)) {
+                    self.queue.rotate_left(1);
+                    continue;
+                }
                 return;
             }
             let id = self.queue.pop_front().expect("front was Some");
@@ -252,6 +294,91 @@ mod tests {
     }
     fn no_skip(_: &str) -> bool {
         false
+    }
+
+    #[test]
+    fn a_wall_closed_stream_holds_its_device_until_its_thread_ends() {
+        let mut s = Sweep::<Fake>::new();
+        let f = flags();
+        s.close_for_wall("a".into(), fake(&f), 0.0);
+        assert!(f.0.load(Ordering::Relaxed));
+        assert!(!s.claim("a", 600.0));
+        f.1.store(true, Ordering::Relaxed);
+        assert!(s.reap_wall(1000.0).is_empty());
+        assert!(!s.claim("a", 1499.0));
+        assert!(s.claim("a", 1500.0));
+    }
+
+    #[test]
+    fn a_wall_closed_stream_does_not_hold_back_other_devices() {
+        let mut s = Sweep::<Fake>::new();
+        let (fa, fb) = (flags(), flags());
+        s.request(ids(&["b"]));
+        s.close_for_wall("a".into(), fake(&fa), 0.0);
+        s.open_next(10.0, no_skip, |_| fake(&fb));
+        assert_eq!(s.current().unwrap().id, "b");
+    }
+
+    #[test]
+    fn a_busy_device_at_the_head_does_not_block_a_free_one_behind_it() {
+        let mut s = Sweep::<Fake>::new();
+        let (fa, fb) = (flags(), flags());
+        s.request(ids(&["a", "b"]));
+        s.close_for_wall("a".into(), fake(&fa), 0.0);
+        s.open_next(10.0, no_skip, |_| fake(&fb));
+        assert_eq!(s.current().unwrap().id, "b");
+    }
+
+    #[test]
+    fn the_sweep_waits_for_a_wall_closed_stream_on_the_same_device() {
+        let mut s = Sweep::<Fake>::new();
+        let (fa, fb) = (flags(), flags());
+        s.request(ids(&["a"]));
+        s.close_for_wall("a".into(), fake(&fa), 0.0);
+        s.open_next(600.0, no_skip, |_| fake(&fb));
+        assert!(s.current().is_none());
+        assert!(s.is_running());
+        fa.1.store(true, Ordering::Relaxed);
+        s.reap_wall(700.0);
+        s.open_next(1199.0, no_skip, |_| fake(&fb));
+        assert!(s.current().is_none());
+        s.open_next(1200.0, no_skip, |_| fake(&fb));
+        assert_eq!(s.current().unwrap().id, "a");
+    }
+
+    #[test]
+    fn a_wall_closed_thread_that_never_ends_is_given_up_after_5_s() {
+        let mut s = Sweep::<Fake>::new();
+        let f = flags();
+        s.close_for_wall("a".into(), fake(&f), 0.0);
+        assert!(s.reap_wall(4999.0).is_empty());
+        assert_eq!(s.reap_wall(5000.0), ids(&["a"]));
+        assert!(s.busy("a", 5499.0));
+        assert!(!s.busy("a", 5500.0));
+    }
+
+    #[test]
+    fn wall_closing_is_not_a_running_sweep() {
+        let mut s = Sweep::<Fake>::new();
+        let f = flags();
+        s.close_for_wall("a".into(), fake(&f), 0.0);
+        assert!(!s.is_running());
+        assert!(s.request(ids(&["b"])));
+    }
+
+    #[test]
+    fn two_wall_closes_of_one_device_hold_it_until_both_end() {
+        let mut s = Sweep::<Fake>::new();
+        let (f1, f2) = (flags(), flags());
+        s.close_for_wall("a".into(), fake(&f1), 0.0);
+        s.close_for_wall("a".into(), fake(&f2), 100.0);
+        f1.1.store(true, Ordering::Relaxed);
+        s.reap_wall(200.0);
+        assert!(s.busy("a", 5000.0));
+        f2.1.store(true, Ordering::Relaxed);
+        s.reap_wall(300.0);
+        assert!(s.busy("a", 799.0));
+        assert!(!s.busy("a", 800.0));
     }
 
     #[test]
