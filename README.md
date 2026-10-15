@@ -39,14 +39,15 @@ beside a real copy.
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
-| Audio paired with its card, per-half volume, Output volume | `audio.rs`, `audio/` | `startVideoStream` |
+| Audio paired with its card, per-half volume | `audio.rs`, `audio/` | `startVideoStream` |
+| Output volume sets the OS master volume (WASAPI, CoreAudio) | `os_volume.rs` | `set-system-volume` |
 | Art-Net lighting following the screensaver | `artnet/` | `artnet-sync.js` |
 | Remote keyboard (presenter's PgUp/PgDn) | `remote_key.rs` | `remote-key-send` |
 | Interruptible transitions, reduced motion | `transition.rs` | `renderer.js` |
 | Silent auto-update, single instance, display kept awake | `update.rs`, `single_instance.rs` | electron-updater |
 | Daily log file, bounded | `filelog.rs` | `file-log.js` |
 
-Not carried over: setting the OS master volume, WebGPU compositing, and the
+Not carried over: WebGPU compositing, and the
 ~20 Electron screensavers that need their JS orchestration rewritten (three
 painter-drawn savers stand in).
 

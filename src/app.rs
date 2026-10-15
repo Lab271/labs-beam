@@ -19,6 +19,7 @@ use crate::flags::Flags;
 use crate::health::{self, Sample, Status, StreamHealth, limits as health_limits};
 use crate::render_stats::RenderStats;
 use crate::logo::Logo;
+use crate::os_volume::{self, Control};
 use crate::reference;
 use crate::remote_key;
 use crate::review::Review;
@@ -319,6 +320,9 @@ pub struct Beam {
     last_health_summary: f64,
     /// None in review runs, which are for looking at the UI.
     audio: Option<audio::Engine>,
+    /// The OS master volume the Output slider shows and sets (ADR 0010);
+    /// simulated in test runs.
+    master: os_volume::Master,
     /// What the mute buttons restore: left, right, output.
     unmute_to: [f32; 3],
 }
@@ -329,6 +333,8 @@ impl Beam {
         // theme would put white panels over the picture.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let review = Review::from_env();
+        // Test runs never change the OS volume: they get a stand-in.
+        let master = os_volume::Master::start(flags.mock.is_some() || review.is_some());
         // Mock and review runs neither read nor write settings.json: they are
         // for looking at the UI, and must not be able to change the wall's
         // configuration.
@@ -401,6 +407,7 @@ impl Beam {
             epoch: Instant::now(),
             last_health_summary: 0.0,
             audio: None,
+            master,
             unmute_to: [1.0; 3],
             flags,
         };
@@ -687,7 +694,7 @@ impl Beam {
             Layout::Single => &[0],
         };
         let sides = self.sides.clone().map(|id| id.filter(|id| s.is_enabled(id) && videos.iter().any(|(v, _)| v == id)));
-        let wanted = audio::device_gains(&sides, audible, [s.left_volume, s.right_volume], s.output_volume);
+        let wanted = audio::device_gains(&sides, audible, [s.left_volume, s.right_volume], self.master.app_gain());
         engine.sync(&videos, &overrides, &wanted);
     }
 
@@ -1173,7 +1180,12 @@ impl Beam {
         let mut multi = self.settings.multi_view;
         // Edited as locals: the picker columns below borrow self.
         let mut volumes = [self.settings.left_volume, self.settings.right_volume];
-        let mut output = self.settings.output_volume;
+        let shown_output = self.master.shown();
+        let mut output = shown_output;
+        let output_hint = match self.master.control() {
+            Control::Os | Control::Unknown => "The computer's master volume, as in its sound settings",
+            Control::App => "Beam's own level: there is no OS volume to set here",
+        };
         let mut unmute_to = self.unmute_to;
 
         let resp = egui::Area::new(egui::Id::new("wall-pickers"))
@@ -1197,7 +1209,7 @@ impl Beam {
                                 ui.weak("· --no-signal");
                             }
                             ui.separator();
-                            volume_row(ui, "Output volume", "Output", &mut output, &mut unmute_to[2]);
+                            volume_row(ui, "Output volume", "Output", output_hint, &mut output, &mut unmute_to[2]);
                             ui.separator();
                             open_settings = ui.button("Settings").clicked();
                         });
@@ -1239,7 +1251,7 @@ impl Beam {
                             };
                             col.add_space(4.0);
                             let mut v = volumes[i];
-                            if volume_row(col, name, "Volume", &mut v, &mut unmute_to[i]) {
+                            if volume_row(col, name, "Volume", "", &mut v, &mut unmute_to[i]) {
                                 match side {
                                     Side::Both => volumes = [v, v],
                                     _ => volumes[i] = v,
@@ -1252,7 +1264,11 @@ impl Beam {
         self.dropdown_bottom = resp.response.rect.bottom();
         self.settings.layout_mode = Some(layout);
         [self.settings.left_volume, self.settings.right_volume] = volumes;
-        self.settings.output_volume = output;
+        // Electron's systemVolume records what was last set, only when it
+        // was the OS's volume that changed.
+        if output != shown_output && self.master.set(output) {
+            self.settings.system_volume = Some(os_volume::as_percent(output));
+        }
         self.unmute_to = unmute_to;
         if open_settings {
             self.settings_pane = Some(Pane::Inputs);
@@ -1448,7 +1464,7 @@ fn badge(painter: &egui::Painter, at: egui::Pos2, align: Align2, fill: Color32, 
 /// Electron's `.picker-volume` / `.capsule-volume`. The button mutes (volume
 /// 0, there is no separate mute state) and restores what was there before.
 /// True if the volume changed.
-fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, volume: &mut f32, unmute_to: &mut f32) -> bool {
+fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &mut f32, unmute_to: &mut f32) -> bool {
     let before = *volume;
     ui.horizontal(|ui| {
         let muted = *volume <= 0.0;
@@ -1469,7 +1485,10 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, volume: &mut f32, unmu
                 *volume = 0.0;
             }
         }
-        ui.label(egui::RichText::new(label).small().weak());
+        let label = ui.label(egui::RichText::new(label).small().weak());
+        if !hint.is_empty() {
+            label.on_hover_text(hint);
+        }
         let mut pct = (*volume * 100.0).round();
         ui.spacing_mut().slider_width = 140.0;
         let slider = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).fixed_decimals(0).suffix("%"));
@@ -1529,6 +1548,11 @@ impl eframe::App for Beam {
         self.sync_streams(ctx);
         self.sample_health();
         self.detect_references(ctx);
+        // Read while the controls are open, so a change made outside Beam
+        // shows; an OS mute leaves the unmute button its level.
+        if let Some(level) = self.master.tick(Instant::now(), self.dropdown_open) {
+            self.unmute_to[2] = level;
+        }
         self.sync_audio();
         self.update_saver(Instant::now());
         *self.weather_config.lock().unwrap() = weather_config(&self.settings);

@@ -446,12 +446,14 @@ dependencies = [
  "image",
  "keepawake",
  "nokhwa",
+ "objc2-core-audio",
  "rtrb",
  "serde",
  "serde_json",
  "sysinfo",
  "ureq",
  "velopack",
+ "windows",
  "winresource",
 ]
 
