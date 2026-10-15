@@ -28,5 +28,9 @@
   <!-- Without this the process is killed on first camera access in a bundle. -->
   <key>NSCameraUsageDescription</key>
   <string>Beam shows your video capture devices.</string>
+  <!-- Beam captures each card's sound (audio.rs). Without this the process is
+       killed on first microphone access in a bundle. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Beam plays the sound of your video capture devices.</string>
 </dict>
 </plist>

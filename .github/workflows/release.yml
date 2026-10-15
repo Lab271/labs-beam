@@ -211,8 +211,8 @@ jobs:
           lipo -info beam
 
       # Built by hand rather than left to vpk, so Info.plist carries
-      # NSCameraUsageDescription. Without it macOS kills the app on first
-      # camera access.
+      # NSCameraUsageDescription and NSMicrophoneUsageDescription. Without
+      # them macOS kills the app on first camera or microphone access.
       - name: Assemble app bundle
         run: |
           APP="publish/Beam.app"

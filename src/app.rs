@@ -4,6 +4,7 @@
 //! on the bottom edge, and the no-signal board / screensaver.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -305,6 +306,8 @@ pub struct Beam {
     references: HashMap<String, Arc<Vec<reference::Image>>>,
     detector: Option<reference::Detector>,
     next_detect: Instant,
+    /// Audio inputs open only once the microphone prompt is answered.
+    mic_ready: Arc<AtomicBool>,
     /// Shader warm-up: the canvas size (in pixels) and since when it has
     /// held, and how many savers are compiled for it.
     warm_size: ([i32; 2], Instant),
@@ -398,6 +401,7 @@ impl Beam {
             references: HashMap::new(),
             detector: None,
             next_detect: Instant::now(),
+            mic_ready: Arc::new(AtomicBool::new(true)),
             warm_size: ([0, 0], Instant::now()),
             warmed: 0,
             logo: Logo::load(&cc.egui_ctx),
@@ -456,6 +460,15 @@ impl Beam {
             let (tx, rx) = mpsc::channel();
             let ctx = cc.egui_ctx.clone();
             app.device_rx = Some(rx);
+            app.mic_ready.store(false, Ordering::Relaxed);
+            let (ready, mctx) = (app.mic_ready.clone(), cc.egui_ctx.clone());
+            crate::permissions::request_microphone(move |granted| {
+                if !granted {
+                    log_warn!("[Audio] microphone access not granted: the inputs will be silent");
+                }
+                ready.store(true, Ordering::Relaxed);
+                mctx.request_repaint();
+            });
             capture::camera_initialize(move |granted| {
                 if !granted {
                     log_warn!("[Video] camera access not granted");
@@ -683,6 +696,9 @@ impl Beam {
     /// Hand the audio engine what should be heard, and how loud (ADR 0010):
     /// the inputs on the audible halves, enabled and present.
     fn sync_audio(&mut self) {
+        if !self.mic_ready.load(Ordering::Relaxed) {
+            return;
+        }
         let Some(engine) = &mut self.audio else { return };
         let s = &self.settings;
         let videos: Vec<(&str, &str)> = self.devices.iter().map(|d| (d.id.as_str(), d.label.as_str())).collect();

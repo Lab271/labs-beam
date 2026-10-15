@@ -437,6 +437,7 @@ name = "beam"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "block2 0.6.2",
  "bytemuck",
  "bytes",
  "chrono",
@@ -446,6 +447,7 @@ dependencies = [
  "image",
  "keepawake",
  "nokhwa",
+ "objc2 0.6.5",
  "objc2-core-audio",
  "rtrb",
  "serde",

@@ -19,6 +19,7 @@ mod gpu_video;
 mod health;
 mod logo;
 mod os_volume;
+mod permissions;
 mod reference;
 mod remote_key;
 mod render_stats;
