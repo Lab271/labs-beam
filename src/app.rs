@@ -343,6 +343,11 @@ impl Beam {
         // Always dark: this runs on a video wall, and following a light system
         // theme would put white panels over the picture.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        // eframe restores the remembered window over the builder's size, so
+        // --window is applied once the window exists.
+        if let Some([w, h]) = flags.window {
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(w, h)));
+        }
         let review = Review::from_env();
         // Test runs never change the OS volume: they get a stand-in.
         let master = os_volume::Master::start(flags.mock.is_some() || review.is_some());
@@ -1234,15 +1239,20 @@ impl Beam {
             self.warmed = 0;
             return;
         }
-        let total = crate::shader_saver::SAVERS.len() + 1;
+        // The savers that draw their own passes compile once, whatever the
+        // size; after the first round they are no-ops.
+        const OWN_PASSES: [fn(&eframe::glow::Context); 5] = [crate::weather::warm, crate::voronoi::warm,
+            crate::metaballs::warm, crate::reaction_diffusion::warm, crate::starfield::warm];
+        let shaders = crate::shader_saver::SAVERS.len();
+        let total = shaders + OWN_PASSES.len();
         if self.warmed >= total || now.duration_since(self.warm_size.1) < Duration::from_secs(2) {
             return;
         }
         let Some(gl) = frame.gl() else { return };
-        if self.warmed < crate::shader_saver::SAVERS.len() {
+        if self.warmed < shaders {
             crate::shader_saver::warm(gl, self.warmed, px[0], px[1]);
         } else {
-            crate::weather::warm(gl);
+            OWN_PASSES[self.warmed - shaders](gl);
         }
         self.warmed += 1;
         if self.warmed == total {

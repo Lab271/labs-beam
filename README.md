@@ -38,6 +38,7 @@ beside a real copy.
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
+| Voronoi, Metaballs, Reaction Diffusion, Starfield Warp: Electron's GLSL, orchestration in Rust | `voronoi.rs`, `metaballs.rs`, `reaction_diffusion.rs`, `starfield.rs`, `gl_saver.rs` | same names `.js` |
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
 | Audio paired with its card, per-half volume | `audio.rs`, `audio/` | `startVideoStream` |
 | Output volume sets the OS master volume (WASAPI, CoreAudio) | `os_volume.rs` | `set-system-volume` |
@@ -47,9 +48,9 @@ beside a real copy.
 | Silent auto-update, single instance, display kept awake | `update.rs`, `single_instance.rs` | electron-updater |
 | Daily log file, bounded | `filelog.rs` | `file-log.js` |
 
-Not carried over: WebGPU compositing, and the
-~20 Electron screensavers that need their JS orchestration rewritten (three
-painter-drawn savers stand in).
+Not carried over: WebGPU compositing, and the ~16 Electron screensavers that
+need their JS orchestration rewritten (two painter-drawn savers stand in;
+issue #10).
 
 ## On the wall
 

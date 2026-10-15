@@ -72,7 +72,7 @@ no overlapping requests, no pending timers -- are noted, not ported):
   maths, wider coverage, still point samples). With Art-Net off the cost
   is one atomic load per frame. **Still to measure on the wall's discrete
   GPU**, per the consequence above.
-- Painter savers (Starfield, DVD logo, Lissajous) feed the observer through
+- Painter savers (DVD logo, Lissajous) feed the observer through
   a paint callback that samples egui's framebuffer, since in Electron every
   saver went through gl-base. The split-flap board does not: in Electron it
   was a GL runtime too and fed frames even with no saver up.
