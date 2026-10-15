@@ -843,6 +843,13 @@ impl Beam {
         }
     }
 
+    /// Advance each side's downtime clock (ADR 0019); called from `logic`.
+    fn update_down_clocks(&mut self, now: Instant) {
+        for i in 0..2 {
+            self.down_since[i] = down_clock(self.down_since[i], self.side_no_signal(i), now);
+        }
+    }
+
     /// Does this half show the NO SIGNAL board?
     ///
     /// As in Electron: forced, no input, a missing or disabled device, or a
@@ -850,12 +857,6 @@ impl Beam {
     /// stream -- those are reopened by the health policy and stay black
     /// meanwhile; only reference detection (ADR 0014, not ported) turns a
     /// live-but-dark card into the board.
-    fn update_down_clocks(&mut self, now: Instant) {
-        for i in 0..2 {
-            self.down_since[i] = down_clock(self.down_since[i], self.side_no_signal(i), now);
-        }
-    }
-
     fn side_no_signal(&self, i: usize) -> bool {
         if self.flags.no_signal {
             return true;
