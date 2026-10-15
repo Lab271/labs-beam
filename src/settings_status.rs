@@ -132,9 +132,55 @@ pub fn artnet_status(enabled: bool, url: &str, counts: Option<ArtnetCounts<'_>>)
     }
 }
 
+/// "1 reference", "3 references".
+pub fn references_text(n: usize) -> String {
+    format!("{n} reference{}", if n == 1 { "" } else { "s" })
+}
+
+/// renderer.js's orphan banner (`renderOrphanedReferences`): how many
+/// references belong to devices that are not connected, and what to do.
+/// None when there are none, so nothing is shown.
+pub fn orphan_banner_text(orphans: &[crate::reference::Orphan]) -> Option<String> {
+    if orphans.is_empty() {
+        return None;
+    }
+    let total = orphans.iter().map(|o| o.count).sum();
+    let devices = orphans.len();
+    let (s, verb) = if devices == 1 { ("", "is") } else { ("s", "are") };
+    let belong = if total == 1 { "belongs" } else { "belong" };
+    Some(format!(
+        "{} {belong} to {devices} device{s} that {verb} not connected, and detection ignores them. \
+         If a card moved slot or changed its id, capture its no-signal screen again. Remove a set \
+         only once you know its device is not just unplugged.",
+        references_text(total),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reference::Orphan;
+
+    #[test]
+    fn no_banner_without_orphans() {
+        assert_eq!(orphan_banner_text(&[]), None);
+    }
+
+    #[test]
+    fn the_banner_counts_references_and_devices() {
+        let one = |n| Orphan { device: "d".into(), count: n };
+        let text = orphan_banner_text(&[one(1)]).unwrap();
+        assert!(text.starts_with("1 reference belongs to 1 device that is not connected"), "{text}");
+        let text = orphan_banner_text(&[one(2), one(3)]).unwrap();
+        assert!(text.starts_with("5 references belong to 2 devices that are not connected"), "{text}");
+    }
+
+    #[test]
+    fn reference_counts_are_pluralised() {
+        assert_eq!(references_text(1), "1 reference");
+        assert_eq!(references_text(0), "0 references");
+        assert_eq!(references_text(4), "4 references");
+    }
     use crate::remote_key::Direction;
     use chrono::TimeZone;
 

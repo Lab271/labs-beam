@@ -284,7 +284,55 @@ impl Beam {
                     ui.end_row();
                 }
             });
+            self.orphaned_references(ui);
         });
+    }
+
+    /// Reference sets for devices that are not connected (#12): a count per
+    /// set and a Remove button. Never removed by themselves -- an absent
+    /// device may just be unplugged (ADR 0014).
+    fn orphaned_references(&mut self, ui: &mut egui::Ui) {
+        let present: Vec<&str> = self.devices.iter().map(|d| d.id.as_str()).collect();
+        let orphans = reference::orphans(self.settings.no_signal_references.as_ref(), &present);
+        let Some(banner) = status::orphan_banner_text(&orphans) else { return };
+        ui.add_space(12.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            dot(ui, Tone::Warn);
+            ui.label(egui::RichText::new("References for devices that are not connected").strong());
+        });
+        ui.label(egui::RichText::new(banner).small().weak());
+        ui.add_space(4.0);
+        let mut remove = None;
+        egui::Grid::new("settings-orphans").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+            for o in &orphans {
+                ui.vertical(|ui| {
+                    ui.set_min_width(NAME_WIDTH);
+                    let id = short_id(&o.device);
+                    match self.settings.name_of(&o.device) {
+                        Some(name) => {
+                            ui.label(name);
+                            ui.label(egui::RichText::new(format!("{id} · not connected")).small().weak());
+                        }
+                        None => {
+                            ui.label(egui::RichText::new(id).monospace());
+                            ui.label(egui::RichText::new("Not connected").small().weak());
+                        }
+                    }
+                });
+                ui.label(status::references_text(o.count));
+                let button = ui.button("Remove").on_hover_text(
+                    "Delete these references from settings. If the device is only unplugged, \
+                     its no-signal screens will have to be captured again.");
+                if button.clicked() {
+                    remove = Some(o.device.clone());
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(device) = remove {
+            self.clear_references(&device);
+        }
     }
 
     /// The input's no-signal references: how many, capture one, clear them.

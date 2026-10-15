@@ -415,6 +415,9 @@ impl Beam {
             unmute_to: [1.0; 3],
             flags,
         };
+        if app.review.as_ref().is_some_and(|r| r.orphaned_references) {
+            seed_orphaned_references(&mut app.settings);
+        }
         app.references = reference::load(app.settings.no_signal_references.as_ref());
         if app.review.is_none() {
             let every = if app.flags.mock.is_some() || app.flags.hud { AUDIO_LEVEL_TEST } else { AUDIO_LEVEL_WALL };
@@ -489,6 +492,9 @@ impl Beam {
         log_info!("[Devices] {}", devices.iter().map(|d| d.label.as_str()).collect::<Vec<_>>().join(", "));
         self.devices = devices;
         self.sides = choose_sides(&self.devices, &self.settings, &self.sides, !self.started);
+        if !self.started {
+            self.log_orphaned_references();
+        }
         self.started |= !self.devices.is_empty();
     }
 
@@ -812,6 +818,20 @@ impl Beam {
         let refs = self.references.entry(id.to_owned()).or_default();
         Arc::make_mut(refs).push(img);
         log_info!("[Detection] captured reference {} for {}", refs.len(), short_id(id));
+    }
+
+    /// Once, on the first device list: references whose device is not
+    /// connected. Logged and offered in Settings, never removed (ADR 0014).
+    fn log_orphaned_references(&self) {
+        let present: Vec<&str> = self.devices.iter().map(|d| d.id.as_str()).collect();
+        let orphans = reference::orphans(self.settings.no_signal_references.as_ref(), &present);
+        if orphans.is_empty() {
+            return;
+        }
+        let list: Vec<String> = orphans.iter().map(|o| format!("{} ({})", short_id(&o.device), o.count)).collect();
+        log_warn!("[Detection] {} reference set(s) belong to devices that are not connected: {}. \
+            If a device changed its id, capture its no-signal screen again; Settings > Inputs lists them.",
+            orphans.len(), list.join(", "));
     }
 
     fn clear_references(&mut self, id: &str) {
@@ -1352,6 +1372,19 @@ fn keep_awake() -> Option<keepawake::KeepAwake> {
             None
         }
     }
+}
+
+/// `BEAM_ORPHANED_REFERENCES`: reference sets for two devices that are not
+/// connected, so the Settings section for them can be looked at with
+/// `--mock`. Review runs never write settings, so these go nowhere.
+fn seed_orphaned_references(s: &mut Settings) {
+    let img = reference::Image { w: 48, h: 27, rgba: vec![0; 48 * 27 * 4] };
+    let moved = "camera-\\\\?\\pci#ven_12ab&dev_0710&subsys_000e1cfa&rev_00#4&1f2e3d4&0&0010";
+    for _ in 0..3 {
+        reference::append(&mut s.no_signal_references, moved, &img);
+    }
+    s.input_mut(moved).name = Some("Left card (old slot)".into());
+    reference::append(&mut s.no_signal_references, "mock-input-7", &img);
 }
 
 pub(crate) fn short_id(id: &str) -> String {

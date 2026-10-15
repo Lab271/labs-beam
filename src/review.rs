@@ -15,6 +15,8 @@
 //! the delay in ms (default 2500). `BEAM_CAPTURE_REFERENCE=MS` takes
 //! a no-signal reference of the left half's input that long after start, so
 //! reference detection can be checked end to end with `--mock`.
+//! `BEAM_ORPHANED_REFERENCES=1` adds reference sets for devices that are not
+//! connected, to show Settings > Inputs' section for them.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -29,6 +31,8 @@ pub struct Review {
     pub open: Option<String>,
     /// When to capture a reference of the left half; taken once.
     pub capture_reference_at: Option<Instant>,
+    /// Seed reference sets for devices that are not connected.
+    pub orphaned_references: bool,
 }
 
 impl Review {
@@ -43,6 +47,7 @@ impl Review {
             capture_reference_at: std::env::var("BEAM_CAPTURE_REFERENCE").ok()
                 .and_then(|v| v.parse().ok())
                 .map(|ms| Instant::now() + Duration::from_millis(ms)),
+            orphaned_references: std::env::var_os("BEAM_ORPHANED_REFERENCES").is_some(),
         })
     }
 
