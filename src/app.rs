@@ -618,12 +618,10 @@ impl Beam {
         // Kept for the sweep, which must not open what the wall is waiting for
         // (a wanted device with no slot yet is inside its release gap).
         self.wanted = wanted.iter().cloned().collect();
-        // A slot closed here frees its device; the sweep must leave the driver
-        // the release gap before it opens that device (ADR 0013).
-        for id in self.slots.keys().filter(|id| !wanted.contains(*id)) {
-            self.sweep.note_released(id, now);
-        }
-        self.slots.retain(|id, _| wanted.contains(id));
+        // A slot closed here frees its device. Its stream is stopped and handed
+        // to the sweep, which keeps the device busy until the capture thread has
+        // ended plus the release gap (ADR 0013), not just until the drop.
+        close_unwanted(&mut self.slots, &wanted, &mut self.sweep, now);
         for id in wanted {
             let Some(device) = self.devices.iter().find(|d| d.id == id).cloned() else { continue };
             match self.slots.get_mut(&id) {
@@ -635,7 +633,7 @@ impl Beam {
                         self.slots.insert(id, Slot::open(&device, ctx, now));
                     }
                 }
-                Some(slot) if slot.stream.is_none() && slot.reopen_at.is_some_and(|t| now >= t) => {
+                Some(slot) if may_reattach(slot, &mut self.sweep, &id, now) => {
                     slot.attach(&device, ctx, now);
                 }
                 Some(_) => {}
@@ -647,6 +645,10 @@ impl Beam {
     /// releases devices, which must go on while the window is covered (ADR
     /// 0052).
     fn sweep_thumbnails(&mut self, ctx: &egui::Context, now: f64) {
+        for id in self.sweep.reap_wall(now) {
+            let label = self.label_of(Some(&id));
+            log_warn!("[Video] {label}: capture thread still running 5 s after it was stopped; released anyway");
+        }
         for id in self.sweep.reap(now) {
             let label = self.label_of(Some(&id));
             log_warn!("[Thumbnails] {label}: capture thread still running after 5 s; released anyway");
@@ -871,7 +873,7 @@ impl Beam {
                 continue;
             }
             slot.next_sample = now_ms + health_limits::SAMPLE_MS;
-            check_health(id, slot, frame.as_deref(), now_ms, (sides, label), summary, crop_on);
+            check_and_hand_over(id, slot, &mut self.sweep, frame.as_deref(), now_ms, (sides, label), summary, crop_on);
         }
     }
 
@@ -1552,8 +1554,47 @@ fn describe_health(info: &health::Info, frame: Option<&capture::Frame>) -> Strin
     format!("{} {}fps luma={luma}+/-{std} {size} reopens={}{error}", info.status.name(), info.fps, info.attempts)
 }
 
+/// Drop the slots no side wants. A stream still running is stopped and handed
+/// to the sweep, which keeps its device busy until the capture thread has ended
+/// plus the release gap (ADR 0013). A slot with no stream already handed it
+/// over (a health reopen).
+fn close_unwanted(slots: &mut HashMap<String, Slot>, wanted: &[String], sweep: &mut crate::thumbs::Sweep<Stream>, now: f64) {
+    let closed: Vec<String> = slots.keys().filter(|id| !wanted.contains(*id)).cloned().collect();
+    for id in closed {
+        if let Some(mut slot) = slots.remove(&id)
+            && let Some(stream) = slot.stream.take()
+        {
+            sweep.close_for_wall(id, stream, now);
+        }
+    }
+}
+
+/// A slot closed for a health reopen opens again once its wait is over and the
+/// sweep says the device is released (ADR 0008, 0013).
+fn may_reattach(slot: &Slot, sweep: &mut crate::thumbs::Sweep<Stream>, id: &str, now: f64) -> bool {
+    slot.stream.is_none() && slot.reopen_at.is_some_and(|t| now >= t) && sweep.claim(id, now)
+}
+
+/// [`check_health`], handing a stream it closed for a reopen to the sweep.
+#[allow(clippy::too_many_arguments)]
+fn check_and_hand_over(
+    id: &str,
+    slot: &mut Slot,
+    sweep: &mut crate::thumbs::Sweep<Stream>,
+    frame: Option<&capture::Frame>,
+    now: f64,
+    who: (&[&str], &str),
+    summary: bool,
+    crop_on: bool,
+) {
+    if let Some(old) = check_health(id, slot, frame, now, who, summary, crop_on) {
+        sweep.close_for_wall(id.to_owned(), old, now);
+    }
+}
+
 /// One health sample for a device: feed the policy, log it per side, and
-/// close the device for a reopen when the policy says so.
+/// close the device for a reopen when the policy says so. A reopen returns the
+/// stream, already taken out of the slot, for the caller to hand to the sweep.
 fn check_health(
     id: &str,
     slot: &mut Slot,
@@ -1563,8 +1604,8 @@ fn check_health(
     (sides, label): (&[&str], &str),
     summary: bool,
     crop_on: bool,
-) {
-    let Some(stream) = &slot.stream else { return };
+) -> Option<Stream> {
+    let Some(stream) = &slot.stream else { return None };
     match stream.error() {
         // Failed before a single frame: it never opened.
         Some(e) if frame.is_none() => {
@@ -1620,13 +1661,15 @@ fn check_health(
             "[Health] reopening {} ({label}) for {}: {} {reason}, attempt {}",
             short_id(id), sides.join("+"), sides.first().copied().unwrap_or("?"), slot.health.info().attempts
         );
-        // Dropping the stream closes the device; it is opened again after
-        // the release gap, "so the driver sees the device closed rather than
-        // a handover".
-        slot.stream = None;
+        // The caller stops the stream and hands it to the sweep, which keeps
+        // the device busy until the thread has ended plus the release gap, "so
+        // the driver sees the device closed rather than a handover".
+        let old = slot.stream.take();
         slot.texture = None;
         slot.reopen_at = Some(now + health_limits::REOPEN_RELEASE_MS);
+        return old;
     }
+    None
 }
 
 fn panel_frame() -> egui::Frame {
@@ -1921,6 +1964,80 @@ mod tests {
     fn without_multi_view_the_right_half_copies_the_left() {
         let s = Settings { multi_view: false, ..Default::default() };
         assert_eq!(ids(choose_sides(&devs(&["a", "b"]), &s, &[None, None], true)), [Some("a"), Some("a")]);
+    }
+
+    fn running_slot(id: &str) -> Slot {
+        let mut device = capture::mock_devices(1, None, None, None).remove(0);
+        device.id = id.into();
+        Slot::open(&device, &egui::Context::default(), 0.0)
+    }
+
+    /// Reap at `at` until the sweep says `id` is free at `free_at`.
+    fn reap_until_free(sweep: &mut crate::thumbs::Sweep<Stream>, id: &str, at: f64, free_at: f64) {
+        let started = Instant::now();
+        while sweep.busy(id, free_at) {
+            sweep.reap_wall(at);
+            assert!(started.elapsed().as_secs() < 2, "the stopped stream was never reaped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_health_reopen_hands_its_stream_over() {
+        let device = capture::mock_devices(1, None, Some(capture::MockFault::Fail), None).remove(0);
+        let mut slot = Slot::open(&device, &egui::Context::default(), 0.0);
+        let started = Instant::now();
+        while slot.stream.as_ref().is_some_and(|s| s.error().is_none()) {
+            assert!(started.elapsed().as_secs() < 2, "the mock never failed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let sides: &[&str] = &["left"];
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        check(&mut slot, 0.0);
+        assert!(slot.stream.is_some());
+        check(&mut slot, 2000.0);
+        assert!(slot.stream.is_none());
+        assert_eq!(slot.reopen_at, Some(2500.0));
+        // The sweep holds the device, even far later, until it reaps the thread.
+        assert!(sweep.busy("mock-input-1", 12_000.0));
+        reap_until_free(&mut sweep, "mock-input-1", 3000.0, 3500.0);
+    }
+
+    #[test]
+    fn a_closed_slot_keeps_its_device_busy_until_its_thread_ends() {
+        let mut slots = HashMap::from([("m1".to_owned(), running_slot("m1"))]);
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        close_unwanted(&mut slots, &[], &mut sweep, 100.0);
+        assert!(slots.is_empty());
+        assert!(sweep.busy("m1", 100.0 + 10_000.0), "dropping the stream must not free the device");
+        assert!(!sweep.claim("m1", 100.0));
+        reap_until_free(&mut sweep, "m1", 2000.0, 2500.0);
+        assert!(sweep.busy("m1", 2499.0), "the gap counts from the thread ending");
+    }
+
+    #[test]
+    fn a_wanted_slot_is_left_alone_by_close_unwanted() {
+        let mut slots = HashMap::from([("m1".to_owned(), running_slot("m1"))]);
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        close_unwanted(&mut slots, &["m1".to_owned()], &mut sweep, 0.0);
+        assert!(slots["m1"].stream.is_some());
+        assert!(!sweep.busy("m1", 0.0));
+    }
+
+    #[test]
+    fn a_health_reopened_slot_waits_for_its_old_stream_before_reattaching() {
+        let mut slot = running_slot("m1");
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        // What a health reopen leaves: no stream, a wait, the old stream in the sweep.
+        let old = slot.stream.take().unwrap();
+        slot.reopen_at = Some(500.0);
+        sweep.close_for_wall("m1".into(), old, 0.0);
+        assert!(!may_reattach(&slot, &mut sweep, "m1", 499.0), "before its own wait");
+        assert!(!may_reattach(&slot, &mut sweep, "m1", 600.0), "old thread not yet reaped");
+        reap_until_free(&mut sweep, "m1", 700.0, 1200.0);
+        assert!(!may_reattach(&slot, &mut sweep, "m1", 1199.0), "inside the release gap");
+        assert!(may_reattach(&slot, &mut sweep, "m1", 1200.0));
     }
 
     #[test]

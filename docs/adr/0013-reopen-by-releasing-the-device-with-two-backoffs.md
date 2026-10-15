@@ -43,8 +43,9 @@ Whether it ever cured the original "boots dark" symptom is not recorded.
 one-in-flight. "Release every side" is implicit with one session per device
 ([0008](0008-one-capture-session-per-device.md)).
 
-**Done.** On a reopen the slot drops its stream -- closing the device -- and
-opens it again after the 500 ms gap; the health state outlives the stream,
+**Done.** On a reopen the slot stops its stream and hands it to the sweep
+(`Sweep::close_for_wall`) -- closing the device -- and opens it again after
+the 500 ms gap; the health state outlives the stream,
 so attempts accumulate. Measured with `--mock-fault`:
 
 | Fault | Observed |
@@ -55,10 +56,15 @@ so attempts accumulate. Measured with `--mock-fault`:
 
 The 500 ms gap also holds when a slot is closed for any other reason (an
 input switched away, a thumbnail sweep, [0032](0032-input-thumbnails-are-snapshots.md)):
-opening the same device again within 500 ms of the close waits for it
-(`Sweep::claim`). That closes an old window in which the previous capture
-thread might still be joining when the next open began. It counts from the
-drop, not from the thread ending.
+opening the same device again, by the wall or the sweep, waits for it
+(`Sweep::claim`). The gap counts from the capture thread ending, for slot
+closes and health reopens alike: the stopped stream is kept in the sweep's
+`wall_closing` list (`Sweep::close_for_wall`) until `is_finished`, then the
+500 ms run. A thread still running 5 s after its stop is given up with a
+`[Video]` warning, so one hung driver cannot hold a device for good. The list
+is separate from the sweep's own `closing`, so it never holds back the
+sweep's other devices. Consequence: a driver that takes long to release a
+card keeps a reopening half black up to about 6 s instead of 0.5 s (5 s give-up, 0.5 s gap, and the reap is noticed one `logic` tick later, which is slower still while the window is covered). The health backoff counts from the close, not from the thread ending, so a slow release eats into it.
 
 Decisions are taken at the 2 s sample, as in Electron. Not ported: the
 no-devices re-enumeration at 5 s / 10 s / 30 s (the prototype polls every

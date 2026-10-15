@@ -55,7 +55,8 @@ video path, never opening audio, never writing settings.
 - At most one extra stream, a stopping one included. A device is not opened
   again until its capture thread has ended and the 500 ms release gap has
   passed ([0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md)),
-  which also holds after a slot closes it.
+  which also holds after a slot closes it: the slot's stream is stopped and
+  kept by the sweep (`close_for_wall`) until its thread has ended.
 - If the wall wants a device the sweep holds, `sync_streams` stops the
   temporary stream and opens the slot on a later tick, once it is closed
   ([0008](0008-one-capture-session-per-device.md)); the device is never open
@@ -65,10 +66,12 @@ video path, never opening audio, never writing settings.
   wanted device still inside its release gap is not grabbed. Both run on one
   clock reading per `logic` tick.
 - Behaviour change on the wall's path: every slot close now delays opening
-  that device again by 500 ms, with or without a sweep (see
-  [0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md)). Follow-up:
-  the gap counts from the drop, not the thread ending; moving the dropped
-  slot's stopped stream into the sweep's `closing` list would fix that.
+  that device again until its capture thread has ended plus 500 ms, with or
+  without a sweep (see
+  [0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md)). The
+  stopped stream moves to the sweep's `wall_closing` list, not `closing`, so
+  it never blocks the sweep's other devices. The health reopen follows the
+  same rule (#34).
 - A second request while a sweep runs is ignored, not queued. Timeout 2500 ms;
   a thread still running 5 s after its stop is given up with a warning.
 - A failed open is a normal outcome (logged at info), though `Stream::open`
