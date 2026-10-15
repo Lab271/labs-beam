@@ -98,6 +98,11 @@ impl Frame {
         debug_assert_eq!(bytes.len(), width * height * 2);
         Self { pixels: Pixels::Yuyv(bytes), width, height, seq, captured_at: Instant::now() }
     }
+    /// A YUY2 frame whose bytes may disagree with its size, to test the readers' guards.
+    #[cfg(test)]
+    pub fn yuyv_unchecked(width: usize, height: usize, bytes: bytes::Bytes) -> Self {
+        Self { pixels: Pixels::Yuyv(bytes), width, height, seq: 1, captured_at: Instant::now() }
+    }
     pub fn width(&self) -> usize {
         self.width
     }

@@ -288,12 +288,20 @@ static GPU: Lazy<Programs> = Lazy::new("Reaction Diffusion");
 
 unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
     unsafe {
-        Ok(Programs {
-            param: gl_saver::fullscreen(gl, PARAM_FRAG, "param")?,
-            sim: gl_saver::fullscreen(gl, SIM_FRAG, "sim")?,
-            display: gl_saver::fullscreen(gl, DISPLAY_FRAG, "display")?,
-            vao: gl.create_vertex_array()?,
-        })
+        let [param, sim, display] = gl_saver::all_or_none(
+            [
+                &|| { gl_saver::fullscreen(gl, PARAM_FRAG, "param") },
+                &|| { gl_saver::fullscreen(gl, SIM_FRAG, "sim") },
+                &|| { gl_saver::fullscreen(gl, DISPLAY_FRAG, "display") },
+            ],
+            |p| gl.delete_program(p),
+        )?;
+        let vao = gl.create_vertex_array().inspect_err(|_| {
+            for p in [param, sim, display] {
+                gl.delete_program(p);
+            }
+        })?;
+        Ok(Programs { param, sim, display, vao })
     }
 }
 

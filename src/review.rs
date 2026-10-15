@@ -10,7 +10,8 @@
 //! BEAM_SCREENSHOT=out.png BEAM_OPEN=dropdown beam --mock
 //! ```
 //!
-//! `BEAM_OPEN` (`dropdown`, `legend`, `settings`, `settings:layout`) pins a panel open,
+//! `BEAM_OPEN` (`dropdown`, `legend`, `settings`, `settings:layout`, `settings:remote`,
+//! `settings:screensavers`, `settings:artnet`) pins a panel open,
 //! since there is no pointer to hover with. `BEAM_SCREENSHOT_AFTER` is
 //! the delay in ms (default 2500). `BEAM_CAPTURE_REFERENCE=MS` takes
 //! a no-signal reference of the left half's input that long after start, so

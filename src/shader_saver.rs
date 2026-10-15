@@ -247,20 +247,38 @@ pub fn render(gl: &glow::Context, viewport: [i32; 4], bloom: &Bloom, exposure: f
 pub unsafe fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, String> {
     unsafe {
         let prog = gl.create_program()?;
-        let mut shaders = Vec::new();
+        let mut shaders: Vec<glow::Shader> = Vec::new();
+        // Nothing built here outlives a failure: the shaders (the failing one
+        // included) and the program go, after the caller has the log.
+        let cleanup = |gl: &glow::Context, shaders: &[glow::Shader]| {
+            for &s in shaders {
+                gl.delete_shader(s);
+            }
+            gl.delete_program(prog);
+        };
         for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
-            let sh = gl.create_shader(kind)?;
+            let sh = match gl.create_shader(kind) {
+                Ok(sh) => sh,
+                Err(e) => {
+                    cleanup(gl, &shaders);
+                    return Err(e);
+                }
+            };
+            shaders.push(sh);
             gl.shader_source(sh, src);
             gl.compile_shader(sh);
             if !gl.get_shader_compile_status(sh) {
-                return Err(gl.get_shader_info_log(sh));
+                let log = gl.get_shader_info_log(sh);
+                cleanup(gl, &shaders);
+                return Err(log);
             }
             gl.attach_shader(prog, sh);
-            shaders.push(sh);
         }
         gl.link_program(prog);
         if !gl.get_program_link_status(prog) {
-            return Err(gl.get_program_info_log(prog));
+            let log = gl.get_program_info_log(prog);
+            cleanup(gl, &shaders);
+            return Err(log);
         }
         for sh in shaders {
             gl.detach_shader(prog, sh);
@@ -284,11 +302,15 @@ unsafe fn target(gl: &glow::Context, w: i32, h: i32, hdr: bool) -> Result<Target
         ] {
             gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
         }
-        let fbo = gl.create_framebuffer()?;
+        let fbo = gl.create_framebuffer().inspect_err(|_| {
+            gl.delete_texture(tex);
+        })?;
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
         gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         if status != glow::FRAMEBUFFER_COMPLETE {
+            gl.delete_framebuffer(fbo);
+            gl.delete_texture(tex);
             return Err(format!("framebuffer incomplete: 0x{status:x}"));
         }
         Ok(Target { fbo, tex, w, h })
@@ -298,13 +320,27 @@ unsafe fn target(gl: &glow::Context, w: i32, h: i32, hdr: bool) -> Result<Target
 impl Gpu {
     unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
         unsafe {
+            let [bright, down, up, composite] = crate::gl_saver::all_or_none(
+                [
+                    &|| { compile(gl, VERTEX, BRIGHT) }.map_err(|e| format!("bright: {e}")),
+                    &|| { compile(gl, VERTEX, DOWN) }.map_err(|e| format!("downsample: {e}")),
+                    &|| { compile(gl, VERTEX, UP) }.map_err(|e| format!("upsample: {e}")),
+                    &|| { compile(gl, VERTEX, COMPOSITE) }.map_err(|e| format!("composite: {e}")),
+                ],
+                |p| gl.delete_program(p),
+            )?;
+            let vao = gl.create_vertex_array().inspect_err(|_| {
+                for p in [bright, down, up, composite] {
+                    gl.delete_program(p);
+                }
+            })?;
             let gpu = Self {
                 post: Post {
-                    vao: gl.create_vertex_array()?,
-                    bright: compile(gl, VERTEX, BRIGHT).map_err(|e| format!("bright: {e}"))?,
-                    down: compile(gl, VERTEX, DOWN).map_err(|e| format!("downsample: {e}"))?,
-                    up: compile(gl, VERTEX, UP).map_err(|e| format!("upsample: {e}"))?,
-                    composite: compile(gl, VERTEX, COMPOSITE).map_err(|e| format!("composite: {e}"))?,
+                    vao,
+                    bright,
+                    down,
+                    up,
+                    composite,
                     scene: None,
                     mips: Vec::new(),
                     out: None,
