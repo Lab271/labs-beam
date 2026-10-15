@@ -1,0 +1,33 @@
+# Spike for #41: can a headless Linux runner give Beam a GL 3.3 core context
+# (Mesa llvmpipe over EGL)? Runs only on the spike branch; never merged.
+name: spike-gl
+
+on:
+  push:
+    branches: [spike/41-gl-on-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Mesa and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libegl-mesa0 libgl1-mesa-dri mesa-utils libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: spike-gl
+          save-if: false
+      - name: EGL info
+        run: eglinfo -B || true
+      - name: Mesa version
+        run: dpkg -s libegl-mesa0 | grep Version
+      - name: Compile everything with the probe feature
+        run: cargo check --locked --no-default-features --features gl-check --all-targets
+      - name: Run the probe
+        run: LIBGL_ALWAYS_SOFTWARE=1 cargo run --locked --no-default-features --features gl-check --example gl_probe

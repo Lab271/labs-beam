@@ -23,6 +23,8 @@ dirs = "7"
 # glow rather than the default wgpu: the screensavers are the Electron app's
 # GLSL, and glow runs it unchanged apart from the #version line.
 eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+# Spike for #41 only (examples/gl_probe.rs): a headless EGL context on Mesa.
+glutin = { version = "0.32", optional = true, default-features = false, features = ["egl"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 keepawake = "0.6"
 nokhwa = { version = "0.10", features = ["input-native", "output-threaded"], optional = true }
@@ -52,6 +54,12 @@ default = ["camera"]
 # Real capture devices through nokhwa (AVFoundation / Media Foundation / V4L2).
 # Build with --no-default-features for a mock-only binary.
 camera = ["dep:nokhwa"]
+# Headless GL probe for the Linux shader check (spike #41); not in default.
+gl-check = ["dep:glutin"]
+
+[[example]]
+name = "gl_probe"
+required-features = ["gl-check"]
 
 [profile.dev]
 # Frame conversion and detection loop over every pixel; unoptimised they are
