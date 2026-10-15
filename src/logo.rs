@@ -29,7 +29,7 @@ pub struct Logo {
 
 impl Logo {
     pub fn load(ctx: &egui::Context) -> Option<Self> {
-        let mut source = image::load_from_memory(include_bytes!("../assets/logo.png")).ok()?.to_rgba8();
+        let mut source = decode()?;
         premultiply(&mut source);
         let mipmapped = ctx.load_texture("logo", to_color_image(&source), TRILINEAR);
         Some(Self { source, mipmapped, sharp: None })
@@ -60,6 +60,12 @@ impl Logo {
         let r = Rect::from_min_size(min, vec2(px[0] as f32, px[1] as f32) / ppp);
         painter.image(tex.id(), r, uv, tint);
     }
+}
+
+/// The logo as stored: straight alpha, full size. The DVD Logo saver
+/// hue-rotates it before premultiplying (egui does that on upload).
+pub fn decode() -> Option<RgbaImage> {
+    Some(image::load_from_memory(include_bytes!("../assets/logo.png")).ok()?.to_rgba8())
 }
 
 /// The rect's top-left on a whole physical pixel, and its size in physical
