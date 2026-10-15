@@ -171,6 +171,18 @@ impl Stream {
     pub fn error(&self) -> Option<String> {
         self.shared.error.lock().unwrap().clone()
     }
+
+    /// Ask the capture thread to stop, keeping the handle to see when it has.
+    /// `Drop` stores the same flag and then joins, so dropping a stopped
+    /// stream later neither blocks nor stops twice.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// The capture thread has ended, so the device is closed.
+    pub fn is_finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
 }
 
 impl Drop for Stream {

@@ -249,6 +249,12 @@ pub struct Beam {
     /// Last frame seen per device, for the picker tiles. A snapshot, not a
     /// live preview, so opening the dropdown opens no extra streams.
     stills: HashMap<String, VideoTexture>,
+    /// The sweep that fills `stills` for inputs not on screen, one temporary
+    /// stream at a time (ADR 0032).
+    sweep: crate::thumbs::Sweep<Stream>,
+    /// Devices the wall wants open, as of the last `sync_streams`; the sweep
+    /// leaves them alone.
+    wanted: std::collections::HashSet<String>,
     gpu: Gpu,
     /// Per device, kept across reopens so egui registrations are not leaked.
     gpu_textures: HashMap<String, gpu_video::GpuTexture>,
@@ -364,6 +370,8 @@ impl Beam {
             sides: [None, None],
             slots: HashMap::new(),
             stills: HashMap::new(),
+            sweep: crate::thumbs::Sweep::new(),
+            wanted: Default::default(),
             gpu: Gpu::NotYet,
             gpu_textures: HashMap::new(),
             dips: Default::default(),
@@ -574,7 +582,7 @@ impl Beam {
 
     /// Open a stream for each input on screen and release the rest. A device
     /// closed for a reopen is opened again here once its release gap is over.
-    fn sync_streams(&mut self, ctx: &egui::Context) {
+    fn sync_streams(&mut self, ctx: &egui::Context, now: f64) {
         // A disabled input is never opened; its half shows no signal.
         // Also kept: an input still fading out, and the right half while
         // the layout is collapsing it.
@@ -587,19 +595,89 @@ impl Beam {
             .chain(self.dips.iter().filter_map(|d| d.fading().map(str::to_owned)))
             .filter(|id| self.settings.is_enabled(id))
             .collect();
+        // Kept for the sweep, which must not open what the wall is waiting for
+        // (a wanted device with no slot yet is inside its release gap).
+        self.wanted = wanted.iter().cloned().collect();
+        // A slot closed here frees its device; the sweep must leave the driver
+        // the release gap before it opens that device (ADR 0013).
+        for id in self.slots.keys().filter(|id| !wanted.contains(*id)) {
+            self.sweep.note_released(id, now);
+        }
         self.slots.retain(|id, _| wanted.contains(id));
-        let now = self.now_ms();
         for id in wanted {
             let Some(device) = self.devices.iter().find(|d| d.id == id).cloned() else { continue };
             match self.slots.get_mut(&id) {
                 None => {
-                    self.slots.insert(id, Slot::open(&device, ctx, now));
+                    // A picker thumbnail holds the device, or it was closed
+                    // under 500 ms ago (ADR 0008, 0013): wait, and open on a
+                    // later tick once it is closed.
+                    if self.sweep.claim(&id, now) {
+                        self.slots.insert(id, Slot::open(&device, ctx, now));
+                    }
                 }
                 Some(slot) if slot.stream.is_none() && slot.reopen_at.is_some_and(|t| now >= t) => {
                     slot.attach(&device, ctx, now);
                 }
                 Some(_) => {}
             }
+        }
+    }
+
+    /// Step the thumbnail sweep (ADR 0032). In `logic`, not `ui`: it opens and
+    /// releases devices, which must go on while the window is covered (ADR
+    /// 0052).
+    fn sweep_thumbnails(&mut self, ctx: &egui::Context, now: f64) {
+        for id in self.sweep.reap(now) {
+            let label = self.label_of(Some(&id));
+            log_warn!("[Thumbnails] {label}: capture thread still running after 5 s; released anyway");
+        }
+        if let Some(job) = self.sweep.current() {
+            let id = job.id.clone();
+            let label = self.label_of(Some(&id));
+            let ended = if let Some(f) = job.handle.latest() {
+                let ms = now - job.opened_at;
+                let still = crate::thumbs::thumbnail(&f);
+                let texture = ctx.load_texture(format!("thumb {id}"), still, TextureOptions::LINEAR);
+                self.stills.insert(id, VideoTexture::Egui(texture));
+                log_info!("[Thumbnails] {label}: still in {ms:.0} ms ({}x{})", f.width(), f.height());
+                true
+            } else if let Some(e) = job.handle.error() {
+                log_info!("[Thumbnails] {label}: no still ({e})");
+                true
+            } else if self.sweep.timed_out(now) {
+                log_info!("[Thumbnails] {label}: no frame within {:.0} ms", crate::thumbs::FRAME_TIMEOUT_MS);
+                true
+            } else {
+                false
+            };
+            if ended {
+                self.sweep.finish(now);
+            }
+        }
+        let devices = self.devices.clone();
+        let (settings, slots, wanted) = (&self.settings, &self.slots, &self.wanted);
+        self.sweep.open_next(
+            now,
+            |id| !settings.is_enabled(id) || slots.contains_key(id) || wanted.contains(id) || !devices.iter().any(|d| d.id == id),
+            |id| {
+                let device = devices.iter().find(|d| d.id == id).expect("skip kept only known devices");
+                Stream::open(device, ctx.clone())
+            },
+        );
+    }
+
+    /// The controls just opened: sweep the enabled inputs that have no stream.
+    fn request_thumbnails(&mut self) {
+        if self.flags.no_signal {
+            return;
+        }
+        let ids: Vec<String> = self.devices.iter()
+            .filter(|d| self.settings.is_enabled(&d.id) && !self.slots.contains_key(&d.id) && !self.wanted.contains(&d.id))
+            .map(|d| d.id.clone())
+            .collect();
+        let n = ids.len();
+        if n > 0 && self.sweep.request(ids) {
+            log_info!("[Thumbnails] sweeping {n} inputs not on screen");
         }
     }
 
@@ -1594,7 +1672,10 @@ impl eframe::App for Beam {
     /// window over the app (an update prompt, say) would have done the same.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_devices(ctx);
-        self.sync_streams(ctx);
+        // One clock reading for both, so they agree on who is busy.
+        let now = self.now_ms();
+        self.sync_streams(ctx, now);
+        self.sweep_thumbnails(ctx, now);
         self.sample_health();
         self.detect_references(ctx);
         // Read while the controls are open, so a change made outside Beam
@@ -1640,6 +1721,7 @@ impl eframe::App for Beam {
         self.paint_wall(ui, rect, now, dt);
 
         // Hover-to-reveal on the top and bottom edges; a tap there toggles.
+        let was_open = self.dropdown_open;
         let (pointer, moved, tapped) = ctx.input(|i| (i.pointer.hover_pos(), i.pointer.is_moving(), i.pointer.primary_clicked()));
         if moved || tapped {
             self.last_activity = now;
@@ -1667,6 +1749,9 @@ impl eframe::App for Beam {
         }
         if self.dropdown_open && now.duration_since(self.last_activity) > DROPDOWN_IDLE {
             self.dropdown_open = false;
+        }
+        if self.dropdown_open && !was_open {
+            self.request_thumbnails();
         }
         if self.dropdown_open {
             self.dropdown(&ctx, rect);

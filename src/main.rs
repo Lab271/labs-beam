@@ -31,6 +31,7 @@ mod settings_status;
 mod shortcuts;
 mod single_instance;
 mod testpattern;
+mod thumbs;
 mod transition;
 mod update;
 mod weather;

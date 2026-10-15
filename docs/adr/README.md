@@ -78,7 +78,7 @@ Defects, contradictions and doc drift found on the way are in
 | ADR | Decision | Status | egui verdict | egui status |
 |---|---|---|---|---|
 | [0031](0031-what-a-picker-tap-sets.md) | What a picker tap sets depends on view and Multi-view; key chips only where the key does the same | Accepted | Keep | Done |
-| [0032](0032-input-thumbnails-are-snapshots.md) | Input thumbnails are snapshots, swept one stream at a time | Accepted | Keep | Partial |
+| [0032](0032-input-thumbnails-are-snapshots.md) | Input thumbnails are snapshots, swept one stream at a time | Accepted | Keep | Done |
 | [0033](0033-controls-laid-over-the-wall.md) | Controls are laid over the wall from the top edge, and close themselves | Accepted | Keep | Partial |
 | [0034](0034-one-shortcut-list.md) | One shortcut list drives the keys, the legend and the docs | Accepted | Keep | Partial |
 | [0035](0035-settings-is-a-side-nav-modal.md) | Settings is a side-nav modal that autosaves and reports its own status | Accepted | Keep | Partial |
