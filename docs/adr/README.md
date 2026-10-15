@@ -51,7 +51,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0012](0012-judge-health-by-counting-frames.md) | Judge capture health by counting frames, never by measuring motion | Accepted | Keep | Done |
 | [0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md) | Reopen a sick device by releasing it fully, on separate backoffs for faults and for dark | Accepted | Keep | Done |
 | [0014](0014-detect-no-signal-against-references.md) | Detect no-signal by comparing against operator-captured reference screenshots | Accepted -- but dormant on the wall | Port, off the video path | Done |
-| [0015](0015-crop-black-bars-by-snapping-to-shapes.md) | Crop the card's black bars by snapping to known shapes | Accepted | Keep, and reconsider the source | Not started |
+| [0015](0015-crop-black-bars-by-snapping-to-shapes.md) | Crop the card's black bars by snapping to known shapes | Accepted | Keep, and reconsider the source | Partial |
 | [0016](0016-laptop-resolution-hint-off-by-default.md) | Keep the "set your laptop to 3840x768" hint off by default | Accepted (premise weakened since 2026-10-02) | Keep | Not started |
 | [0017](0017-freeze-shows-the-live-picture.md) | Freeze shows exactly the picture that was live | Accepted | Adapt | Done |
 | [0018](0018-composite-on-the-gpu.md) | Composite video on the GPU, with good downscaling | Accepted (Electron: CSS `<video>`; WebGPU path evaluated and not adopted) | Drop (decided by the platform) | Done |
@@ -71,7 +71,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0027](0027-network-access-outside-savers.md) | Keep network access outside the savers; weather is opt-in and coarsened | Accepted | Keep | Done |
 | [0028](0028-verify-shaders-and-measure-on-a-real-gpu.md) | Verify shaders with a direct harness and structure baselines; measure speed only on a real GPU | Accepted | Adapt | Not started |
 | [0029](0029-text-through-a-baked-glyph-atlas.md) | Draw text in savers through a baked glyph atlas | Accepted | Adapt | Partial |
-| [0030](0030-art-net-reactive-lighting.md) | Drive the room's lights from the screensaver: sparse readback, 1 Hz, only when enabled | Accepted | Keep | Not started |
+| [0030](0030-art-net-reactive-lighting.md) | Drive the room's lights from the screensaver: sparse readback, 1 Hz, only when enabled | Accepted | Keep | Done |
 
 ### UI
 
@@ -124,14 +124,19 @@ Driven by what keeps the wall working, not by size.
    hot-plug events ([0011](0011-choose-startup-inputs-by-precedence.md)); ~~the
    log file~~ (done, [0044](0044-a-bounded-log-file-is-the-operator-contract.md)).
    This is what actually recovers the wall today.
-3. **Picture:** black-bar cropping ([0015](0015-crop-black-bars-by-snapping-to-shapes.md)),
-   and its driver-query alternative (#340).
-4. **Sound:** audio pairing and per-side volume
-   ([0009](0009-pair-audio-with-its-video-card.md), [0010](0010-volume-belongs-to-a-side.md)).
-5. **Deployment:** install location and startup script, unattended updates,
-   single instance (D3-D5).
-6. **Operator UI gaps:** cursor, transitions, remote keyboard, remaining
-   Settings panes.
-7. **Screensavers:** the six pure-fragment savers are done; next the
-   orchestrated ones, with Art-Net and weather alongside.
-8. **Reference detection:** wanted (D1), off the video path.
+3. **Picture:** ~~black-bar cropping~~ (done,
+   [0015](0015-crop-black-bars-by-snapping-to-shapes.md)); left: its
+   driver-query alternative (#40; the Electron app's #340).
+4. **Sound:** audio pairing ([0009](0009-pair-audio-with-its-video-card.md))
+   and ~~per-side and output volume~~
+   (done, [0010](0010-volume-belongs-to-a-side.md)); left: pairing on the
+   wall (#4).
+5. **Deployment:** ~~unattended updates and single instance~~ (done); left:
+   the install location and startup.ps1 (#3, D3-D5).
+6. **Operator UI gaps:** ~~cursor, transitions, Settings panes~~ (done, the
+   remote keyboard included); left: resolving `.local` on the wall (#5).
+7. **Screensavers:** five pure-fragment savers, Weather and four orchestrated
+   ones are done (#15), and so is Art-Net; next the other ~16 and the
+   glyph-atlas savers (#10, [0029](0029-text-through-a-baked-glyph-atlas.md)).
+8. ~~**Reference detection:**~~ done, off the video path
+   ([0014](0014-detect-no-signal-against-references.md)).

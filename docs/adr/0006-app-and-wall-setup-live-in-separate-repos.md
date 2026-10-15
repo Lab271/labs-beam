@@ -43,8 +43,8 @@ app opens the cards.
 **Keep** the split, but the interface **breaks** as things stand:
 
 - `startup.ps1` launches `C:\Program Files\Input Viewer\Input Viewer.exe`.
-  The prototype's Velopack installer installs per user under
-  `%LocalAppData%\InputViewerEgui\` with `input-viewer.exe`.
+  Beam's Velopack installer installs per user under
+  `%LocalAppData%\Beam\` and runs `current\beam.exe`.
 - Note also that Electron's NSIS config is `perMachine: false`, whose
   default location is `%LocalAppData%\Programs`, not `C:\Program Files` --
   so how the wall's current install got there is itself undocumented

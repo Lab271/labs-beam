@@ -47,5 +47,5 @@ The legend is the only rendered copy since #334 removed the Settings table.
 that both the handler and the legend read; tests check for duplicate keys
 and for actions with no key. Esc one-thing-per-press and the typing guard
 (`egui_wants_keyboard_input()`, and everything except Esc while Settings is
-open) are done. Missing: the remote-keyboard rows
-([0040](0040-remote-keyboard.md)) and the README/USER_GUIDE test.
+open) are done. The remote-keyboard rows
+([0040](0040-remote-keyboard.md)) are done. Missing: the README/USER_GUIDE test.

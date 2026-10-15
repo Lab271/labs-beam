@@ -40,10 +40,11 @@ consistent and tunable in one place (the preview's bloom keys).
 
 ## Porting to egui
 
-**Keep.** Prototype: done for Plasma. `plasma.rs` runs the four post-FX
-passes extracted verbatim from `post-fx.js`, into RGBA16F, with
-`FRAMEBUFFER_SRGB` disabled so gamma is not applied twice (the #140 trap,
-egui edition), and blits into egui's framebuffer.
+**Keep.** Prototype: done. The chain lives in `shader_saver.rs` (`plasma.rs`
+no longer exists): the four post-FX passes extracted verbatim from
+`post-fx.js`, into RGBA16F, with `FRAMEBUFFER_SRGB` disabled so gamma is not
+applied twice (the #140 trap, egui edition), blitting into egui's
+framebuffer. Every shader saver uses it, and so do the ones in `gl_saver.rs`.
 
 The supersample footer and `resolveSampleCount` are ported to
 `shader_saver.rs` (a test pins the footer to gl-base.js's output character

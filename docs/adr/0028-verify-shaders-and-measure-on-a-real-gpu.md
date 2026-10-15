@@ -60,7 +60,7 @@
 **Adapt.** Compile every extracted shader in `cargo test` -- a hidden 1x1
 glow context, or naga/glslang validation -- which closes the not-in-CI gap.
 Keep the direct-call rule and the pixel checks; the prototype's
-`INPUT_VIEWER_SCREENSHOT` hook (`review.rs`) already renders headlessly.
+`BEAM_SCREENSHOT` hook (`review.rs`) already renders headlessly.
 Re-measure baselines and frame cost in the Rust build on the wall's NVIDIA
 driver: budgets tuned against ANGLE/Metal may not hold under desktop GL.
 Retire the backtick check once shaders live in `.frag` files.

@@ -42,8 +42,9 @@ scaling on the wall" (PR #334).
 ## Porting to egui
 
 **Keep.** Prototype: open at the top edge, close below the area + 48 px, Esc,
-30 s idle, toast suppressed, Settings button closes them. Missing: per-half
-volume and output volume ([0010](0010-volume-belongs-to-a-side.md)), an
-explicit touch tap-to-toggle and keyboard open, and the scaling question --
+30 s idle, toast suppressed, Settings button closes them. Per-half
+volume and output volume are done ([0010](0010-volume-belongs-to-a-side.md)).
+Missing: an explicit touch tap-to-toggle, a keyboard open (Enter; Space is
+Freeze), and the scaling question --
 which egui makes cheap to answer (`pixels_per_point`, or a scale factor on
 the area alone).

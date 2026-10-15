@@ -43,9 +43,11 @@ is the fallback, beyond being first and simplest, is not recorded.
 ## Porting to egui
 
 **Keep** as a Rust trait: `fn create(seed) -> Result<Box<dyn Saver>>`,
-`start/stop/paint`, optional `is_available()`. Prototype: four savers in a
-`State` enum in `screensaver.rs`; Plasma falls back to the DVD logo if its
-GL setup fails (`plasma::failed()`). `is_available` is ported (Weather only, `screensaver::pick_random`). Missing: a stepping
+`start/stop/paint`, optional `is_available()`. Prototype: twelve savers
+behind a `State` enum in `screensaver.rs`; a saver whose GL setup fails
+(`failed()` in each saver's module, `shader_saver::failed(saver)` for the
+shader ones) falls back to the DVD logo. `is_available` is ported (Weather
+only, used by `screensaver::pick_rotation`). Missing: a stepping
 order that matches the Electron registry, and `stop()` releasing GL
 resources (the prototype keeps compiled programs for the context's life,
 deliberately, to avoid recompiling).

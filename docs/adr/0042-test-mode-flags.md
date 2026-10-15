@@ -42,8 +42,9 @@ looking at a production-mode screen believing it is in test mode."
 **Keep.** Prototype: done in `flags.rs` (tested), with the same names and
 semantics; unrecognised arguments are logged; mock frames go through the
 same capture path as a camera; the single seam is `side_no_signal()`. The
-main/renderer forwarding split disappears. The prototype adds three
-dev-only flags -- `--screensaver=NAME`, `--test-pattern[=WxH@FPS]` and
-`--hud` -- documented in its README.
+main/renderer forwarding split disappears. The prototype adds more
+dev-only flags (`--screensaver=NAME`, `--test-pattern`, `--hud`,
+`--mock-shape`, `--window`, `--mock-fault`, `--fullscreen`/`--windowed`,
+`--artnet-url`, `--weather-state`, ...); `flags.rs` lists them all.
 
 Test runs never read settings, so a settings-based developer mode needs test runs to imply it, or a `--developer` flag (#39).

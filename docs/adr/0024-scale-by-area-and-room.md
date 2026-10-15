@@ -43,7 +43,7 @@ comments, not in a written policy.
 
 **Keep.** The scaling functions depend only on pixel dimensions: port them
 verbatim as pure functions with tests. The art rules travel inside the GLSL.
-Not started -- Plasma is a pure fragment shader and needs none of them.
+Ported: `point_scale` and `luminance_scale` (`weather.rs`), used by the newer savers, and `sample_count` (`shader_saver.rs`). The particle texture side comes with the first GPU-particle saver.
 
 - #37: line widths scale by area through `point_scale`.
 - #38 follows the "somewhere for the eye to rest" rule through focus falloff, giving track and trains equal billing.
