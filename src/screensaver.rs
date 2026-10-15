@@ -240,24 +240,28 @@ pub fn hsv(h: f32, s: f32, v: f32) -> Color32 {
     egui::ecolor::Hsva::new(h, s, v, 1.0).into()
 }
 
-const FLAP_CHARS: &[u8] = b" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+const FLAP_CHARS: &[u8] = b" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:";
 
 /// The split-flap board. Each cell flips through the alphabet until it lands
-/// on its letter; `age` is seconds since the board appeared.
-pub fn paint_split_flap(painter: &egui::Painter, rect: Rect, lines: &[&str], age: f32) {
+/// on its letter; `age` is seconds since the board appeared. `caption` is
+/// drawn once under the last row.
+pub fn paint_split_flap(painter: &egui::Painter, rect: Rect, lines: &[&str], caption: Option<&str>, age: f32) {
     painter.rect_filled(rect, 0.0, Color32::from_rgb(8, 8, 10));
-    let cols = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1).max(10);
+    let cols = board_cols(rect.width(), rect.height());
     let cell_w = (rect.width() * 0.8 / cols as f32).min(rect.height() * 0.22 / 1.4);
     let cell = vec2(cell_w, cell_w * 1.4);
     let gap = cell_w * 0.08;
-    let total_h = lines.len() as f32 * (cell.y + gap * 3.0);
+    let cap_size = (cell.y * 0.25).max(12.0);
+    let cap_h = if caption.is_some() { cap_size * 1.2 + gap * 2.0 } else { 0.0 };
+    let total_h = lines.len() as f32 * (cell.y + gap * 3.0) + cap_h;
     let mut y = rect.center().y - total_h / 2.0;
     for (row, line) in lines.iter().enumerate() {
-        let chars: Vec<char> = line.to_uppercase().chars().collect();
+        let chars: Vec<char> = fit_line(line, cols).chars().collect();
+        let start = (cols - chars.len()) / 2;
         let row_w = cols as f32 * (cell.x + gap);
         let x0 = rect.center().x - row_w / 2.0;
         for col in 0..cols {
-            let target = chars.get(col).copied().unwrap_or(' ');
+            let target = col.checked_sub(start).and_then(|i| chars.get(i)).copied().unwrap_or(' ');
             let target_i = FLAP_CHARS.iter().position(|&c| c as char == target).unwrap_or(0);
             // Each cell settles a little after its left neighbour.
             let flips = ((age - (col + row * 3) as f32 * 0.04) * 24.0).max(0.0) as usize;
@@ -271,6 +275,64 @@ pub fn paint_split_flap(painter: &egui::Painter, rect: Rect, lines: &[&str], age
         }
         y += cell.y + gap * 3.0;
     }
+    if let Some(caption) = caption {
+        painter.text(pos2(rect.center().x, y + gap * 2.0), Align2::CENTER_TOP, caption.to_uppercase(),
+            FontId::proportional(cap_size), Color32::from_gray(150));
+    }
+}
+
+/// ADR 0020: the line under the board.
+pub const PRESENTER_BOOTH: &str = "Connect your device to the presenter booth";
+
+const BOARD_ROWS: usize = 3;
+const MIN_COLS: usize = 16;
+const MAX_COLS: usize = 48;
+const TILE_RATIO: f32 = 1.45;
+
+/// ADR 0019: port of Electron's formatDowntime. Only flap characters.
+pub fn format_downtime(d: Duration) -> String {
+    let total = d.as_secs();
+    let (mins, secs) = (total / 60, total % 60);
+    if total < 3600 {
+        return format!("DOWN {mins:02}:{secs:02}");
+    }
+    let hours = total / 3600;
+    if hours < 24 {
+        return format!("DOWN {hours}H {:02}M", mins % 60);
+    }
+    format!("DOWN {}D {:02}H", hours / 24, hours % 24)
+}
+
+/// The board's rows for one dark side: input name first.
+pub fn board_rows(name: &str, down: Option<Duration>) -> Vec<String> {
+    let mut rows = vec![name.to_owned(), "NO SIGNAL".to_owned()];
+    rows.extend(down.map(format_downtime));
+    rows
+}
+
+/// Port of Electron's fitLine (split-flap.js:88-94): uppercase, and a line
+/// that is too long loses its tail to a ".".
+pub fn fit_line(line: &str, cols: usize) -> String {
+    let text = line.to_uppercase();
+    let len = text.chars().count();
+    if cols == 0 {
+        return String::new();
+    }
+    if len <= cols {
+        return text;
+    }
+    if cols == 1 {
+        return ".".to_owned();
+    }
+    text.chars().take(cols - 1).chain(std::iter::once('.')).collect()
+}
+
+/// Columns for a board filling `w` x `h`: tiles are about 1.45x taller than wide.
+fn board_cols(w: f32, h: f32) -> usize {
+    if h <= 0.0 {
+        return MIN_COLS;
+    }
+    ((BOARD_ROWS as f32 * (w / h) * TILE_RATIO).round() as usize).clamp(MIN_COLS, MAX_COLS)
 }
 
 #[cfg(test)]
@@ -388,5 +450,64 @@ mod tests {
             }
         }
         assert_eq!(r.index_except(1, Some(0)), 0);
+    }
+
+    #[test]
+    fn downtime_under_an_hour_is_minutes_and_seconds() {
+        let f = |s: f32| format_downtime(Duration::from_secs_f32(s));
+        assert_eq!(f(0.0), "DOWN 00:00");
+        assert_eq!(f(31.0), "DOWN 00:31");
+        assert_eq!(f(271.0), "DOWN 04:31");
+        assert_eq!(f(3599.0), "DOWN 59:59");
+        assert_eq!(f(59.9), "DOWN 00:59");
+    }
+
+    #[test]
+    fn downtime_in_hours() {
+        let f = |s| format_downtime(Duration::from_secs(s));
+        assert_eq!(f(3600), "DOWN 1H 00M");
+        assert_eq!(f(8040), "DOWN 2H 14M");
+        assert_eq!(f(86399), "DOWN 23H 59M");
+    }
+
+    #[test]
+    fn downtime_in_days() {
+        let f = |s| format_downtime(Duration::from_secs(s));
+        assert_eq!(f(86400), "DOWN 1D 00H");
+        assert_eq!(f(273600), "DOWN 3D 04H");
+    }
+
+    #[test]
+    fn downtime_uses_only_flap_characters() {
+        for s in (0..100_000).step_by(37) {
+            for c in format_downtime(Duration::from_secs(s)).chars() {
+                assert!(FLAP_CHARS.contains(&(c as u8)), "{c} in {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn board_rows_name_the_input_first() {
+        assert_eq!(board_rows("HDMI 01", Some(Duration::from_secs(271))), ["HDMI 01", "NO SIGNAL", "DOWN 04:31"]);
+        assert_eq!(board_rows("HDMI 01", None), ["HDMI 01", "NO SIGNAL"]);
+    }
+
+    #[test]
+    fn fit_line_matches_electron() {
+        assert_eq!(fit_line("NO SIGNAL", 16), "NO SIGNAL");
+        assert_eq!(fit_line("Podium Laptop", 20), "PODIUM LAPTOP");
+        assert_eq!(fit_line("BLACKMAGIC ULTRASTUDIO RECORDER", 12), "BLACKMAGIC .");
+        assert_eq!(fit_line("ABC", 1), ".");
+        assert_eq!(fit_line("ABC", 0), "");
+        assert_eq!(fit_line("", 10), "");
+    }
+
+    #[test]
+    fn board_columns_16_per_half_22_for_the_wall() {
+        assert_eq!(board_cols(2948., 1200.), 16);
+        assert_eq!(board_cols(2133., 1200.), 16);
+        assert_eq!(board_cols(5976., 1200.), 22);
+        assert_eq!(board_cols(100000., 100.), 48);
+        assert_eq!(board_cols(0., 0.), 16);
     }
 }
