@@ -1,0 +1,41 @@
+# Dependabot (ADR 0050): weekly, and only after a version has been out for
+# 7 days -- the cheap mitigation for a compromised release being pulled
+# straight into a PR. Security updates are not delayed by the cooldown.
+#
+# The commit prefixes decide the release bump (release.yml, ADR 0045, #44):
+# - cargo: fix(deps) -> patch. Every crate in Cargo.lock is compiled into the
+#   shipped binary (there are no [dev-dependencies]; winresource builds the
+#   exe's resources), so a dependency update is worth a release. Dependabot
+#   treats every Cargo dependency as production, so there is no separate
+#   prefix for development ones.
+# - github-actions: chore(deps) -> no release. CI changes ship nothing.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # release.yml installs vpk at VPK_VERSION, which must equal this crate:
+      # bump the two together, by hand.
+      - dependency-name: "velopack"
+      # Vendored and patched (vendor/nokhwa-bindings-windows/PATCHED.md).
+      - dependency-name: "nokhwa-bindings-windows"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      actions-minor-and-patch:
+        update-types: ["minor", "patch"]
