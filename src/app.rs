@@ -15,6 +15,7 @@ use eframe::egui::{
 use crate::audio;
 use crate::artnet::{self, observer, worker::{Msg as ArtnetMsg, Worker as ArtnetWorker}};
 use crate::capture::{self, Device, Stream};
+use crate::developer;
 use crate::gpu_video;
 use crate::flags::Flags;
 use crate::health::{self, Sample, Status, StreamHealth, limits as health_limits};
@@ -1042,6 +1043,11 @@ impl Beam {
 
     // ----------------------------------------------------------------- art-net
 
+    /// Developer mode: the settings toggle, or `--developer` for this run.
+    pub(super) fn developer(&self) -> bool {
+        developer::on(self.flags.developer, &self.settings)
+    }
+
     /// Keep the Art-Net worker in step with settings and the saver, from
     /// `logic` so it carries on while the window is covered (ADR 0052).
     ///
@@ -1050,7 +1056,10 @@ impl Beam {
     /// like Electron's `notifyArtnetSaver`, so no new way of starting a
     /// saver can forget to report it.
     fn sync_artnet(&mut self, ctx: &egui::Context) {
-        let cfg = artnet::Config::from_settings(&self.settings);
+        // Gated (#39): without developer mode a stale artnetEnabled is inert,
+        // and turning developer mode off releases the lights as unticking
+        // Enable Art-Net does.
+        let cfg = developer::artnet_config(&self.settings, self.flags.developer);
         if cfg.enabled && self.artnet.is_none() {
             let ctx = ctx.clone();
             self.artnet = Some(ArtnetWorker::start(cfg.clone(), move || ctx.request_repaint()));
@@ -1066,7 +1075,10 @@ impl Beam {
             // started keeps running with nothing driving it. Unlike Electron
             // the running saver is then taken over again, from a fresh
             // snapshot of the room the release just put back.
-            if self.artnet_config.as_ref().is_some_and(|old| old.target != cfg.target) && self.artnet_saver.is_some() {
+            // Switching Art-Net off needs the same, while the client is still
+            // live: afterwards a release posts nothing and the room stays on
+            // the saver's last colour.
+            if self.artnet_config.as_ref().is_some_and(|old| artnet::release_before(old, &cfg)) && self.artnet_saver.is_some() {
                 worker.send(ArtnetMsg::Release);
                 self.artnet_saver = None;
             }
@@ -1876,7 +1888,7 @@ impl eframe::App for Beam {
             self.dropdown_open = open == "dropdown";
             self.legend_open = open == "legend";
             if let Some(pane) = open.strip_prefix("settings") {
-                self.settings_pane.get_or_insert(match pane { ":layout" => Pane::Layout, ":remote" => Pane::RemoteKeyboard, ":screensavers" => Pane::Screensavers, ":artnet" => Pane::Artnet, _ => Pane::Inputs });
+                self.settings_pane.get_or_insert(match pane { ":layout" => Pane::Layout, ":remote" => Pane::RemoteKeyboard, ":screensavers" => Pane::Screensavers, ":artnet" if self.developer() => Pane::Artnet, ":developer" => Pane::Developer, _ => Pane::Inputs });
             }
             self.last_activity = now;
         }

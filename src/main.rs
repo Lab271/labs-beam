@@ -14,6 +14,7 @@ mod audio;
 mod artnet;
 mod capture;
 mod crop;
+mod developer;
 mod dvd;
 mod flags;
 mod frame_pool;
@@ -90,7 +91,7 @@ fn main() -> eframe::Result {
     for arg in &flags.unrecognised {
         log_error!("[TestFlags] unrecognised argument: {arg}");
     }
-    if flags.mock.is_some() || flags.no_signal || flags.screensaver_delay != flags::DEFAULT_SCREENSAVER_DELAY {
+    if flags.mock.is_some() || flags.no_signal || flags.developer || flags.screensaver_delay != flags::DEFAULT_SCREENSAVER_DELAY {
         log_info!("[TestFlags] test mode: {flags:?}");
     }
     // Test runs may sit beside the real app; only a real one takes the lock.

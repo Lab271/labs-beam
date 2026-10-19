@@ -19,6 +19,7 @@ pub enum Pane {
     RemoteKeyboard,
     Screensavers,
     Artnet,
+    Developer,
 }
 
 /// index.html's target options. group:/strip: targets are site-specific and
@@ -110,6 +111,12 @@ impl Beam {
 
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context, wall: Rect) {
         let Some(mut pane) = self.settings_pane else { return };
+        let developer = self.developer();
+        // Gated panes are not reachable with developer mode off, even if the
+        // pane was open when it was switched off.
+        if pane == Pane::Artnet && !developer {
+            pane = Pane::Inputs;
+        }
         let states: Vec<(bool, InputState)> = self
             .devices
             .iter()
@@ -149,8 +156,12 @@ impl Beam {
                     let savers_text = format!("{on} of {}", screensaver::NAMES.len());
                     nav_item(ui, &mut pane, Pane::Screensavers, "Screensavers", &savers_text,
                         if on == 0 { Tone::Warn } else { Tone::Off });
-                    let (an_text, an_tone, _) = self.artnet_status();
-                    nav_item(ui, &mut pane, Pane::Artnet, "Art-Net lighting", an_text, an_tone);
+                    if developer {
+                        let (an_text, an_tone, _) = self.artnet_status();
+                        nav_item(ui, &mut pane, Pane::Artnet, developer::Feature::ArtNet.label(), an_text, an_tone);
+                    }
+                    nav_item(ui, &mut pane, Pane::Developer, "Developer", if developer { "On" } else { "Off" },
+                        if developer { Tone::Warn } else { Tone::Off });
                 });
                 let (line, _) = ui.allocate_exact_size(vec2(17.0, body_height), Sense::hover());
                 ui.painter().vline(line.center().x, line.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
@@ -163,6 +174,7 @@ impl Beam {
                         Pane::RemoteKeyboard => self.remote_keyboard_pane(ui),
                         Pane::Screensavers => self.screensavers_pane(ui),
                         Pane::Artnet => self.artnet_pane(ui),
+                        Pane::Developer => self.developer_pane(ui),
                     }
                 });
             });
@@ -447,6 +459,24 @@ impl Beam {
             last_error: s.status.last_error.as_deref(),
         });
         status::artnet_status(self.settings.artnet_enabled, &self.settings.artnet_url, counts)
+    }
+
+    fn developer_pane(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Developer").strong());
+        ui.label(egui::RichText::new(
+            "Features still being proven on the wall stay hidden, and do nothing even if their \
+             settings are present, until this is on.").weak());
+        ui.add_space(6.0);
+        let mut on = self.settings.developer_mode();
+        if ui.checkbox(&mut on, "Developer mode").changed() {
+            self.settings.beam_developer_mode = Some(on);
+        }
+        if self.flags.developer {
+            ui.label(egui::RichText::new("On for this run (--developer).").small().weak());
+        }
+        ui.add_space(6.0);
+        let unlocks: Vec<&str> = developer::GATED.iter().map(|f| f.label()).collect();
+        ui.label(egui::RichText::new(format!("Unlocks: {}", unlocks.join(", "))).small().weak());
     }
 
     fn artnet_pane(&mut self, ui: &mut egui::Ui) {

@@ -104,3 +104,26 @@ impl Config {
         self
     }
 }
+
+/// Whether the running saver's lights must be released *before* `new` is
+/// applied: a target change switches between the colour and effect paths
+/// (renderer.js setArtnetTarget), and switching Art-Net off -- the Enable
+/// box or developer mode -- leaves a client that is no longer live, whose
+/// release posts nothing.
+pub fn release_before(old: &Config, new: &Config) -> bool {
+    old.target != new.target || (old.enabled && !new.enabled)
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn release_comes_first_on_a_target_change_or_a_switch_off() {
+        let on = Config { enabled: true, url: "http://relay.local".into(), ..Config::default() };
+        assert!(!release_before(&on, &on.clone()));
+        assert!(release_before(&on, &Config { target: "spatial".into(), ..on.clone() }));
+        assert!(release_before(&on, &Config { enabled: false, ..on.clone() }));
+        assert!(!release_before(&Config { enabled: false, ..on.clone() }, &on), "switching on needs no release");
+    }
+}

@@ -59,4 +59,13 @@ test mode. **Fix** the rest. Prototype (`settings.rs`), done:
 - inputs keyed by AVFoundation `uniqueID` / Windows device path;
 - mock **and** review runs neither read nor write.
 
+Developer mode (#39) is `beamDeveloperMode`, not `developerMode`:
+Electron's issue proposes the latter, and Beam imports Electron's file, so a
+future Electron `developerMode: false` would share a key that means
+something else and would block the migration below. It is absent until
+decided. **One migration:** when the key is absent at load, it is set to the
+file's `artnetEnabled` and written once, so the wall, which had Art-Net on
+before it was gated, keeps it across the update. An explicit value is never
+overwritten, and test runs, which read no file, never migrate.
+
 Still open: a schema version field.
