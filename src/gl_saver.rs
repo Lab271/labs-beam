@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //! Plumbing shared by the savers that draw their own passes (issue #10):
-//! Voronoi, Metaballs, Starfield Warp and Reaction Diffusion. Their GLSL is
+//! Voronoi, Metaballs, Starfield Warp, Reaction Diffusion and Wave Tank. Their GLSL is
 //! the Electron app's, generated into `shaders/` by `extract.mjs`; what was
 //! JS orchestration around it is Rust in each saver's module.
 //!
 //! Each saver keeps its compiled programs in a [`Lazy`] for the life of the
 //! GL context (compiled on first use or ahead of time by `warm`), and renders
 //! through the shared HDR post chain (`shader_saver::render`), so all of them
-//! emit linear HDR and get the same bloom, ACES and dither (ADR 0025).
+//! emit linear HDR and get the same bloom, ACES and dither (ADR 0025). Wave
+//! Tank is the exception that keeps Electron's look (`shader_saver::render_flat`).
+//! Ping-pong state ([`PingPong`], [`float_target`], [`sampler`]) lives here for
+//! the savers that simulate on the GPU.
 
 use std::sync::Mutex;
 
@@ -76,6 +79,96 @@ impl<T> Lazy<T> {
 /// A fragment-only program over the post chain's fullscreen triangle.
 pub unsafe fn fullscreen(gl: &glow::Context, frag: &str, what: &str) -> Result<glow::Program, String> {
     unsafe { crate::shader_saver::compile(gl, crate::shader_saver::VERTEX, frag).map_err(|e| format!("{what}: {e}")) }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Target {
+    pub(crate) fbo: glow::Framebuffer,
+    pub(crate) tex: glow::Texture,
+}
+
+/// gl-base.js `createFloatTarget`: RGBA32F, NEAREST, for state that must
+/// round-trip exactly. Each pass sets the filter and wrap it needs.
+pub(crate) unsafe fn float_target(gl: &glow::Context, w: i32, h: i32, data: Option<&[f32]>) -> Result<Target, String> {
+    unsafe {
+        let tex = gl.create_texture()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA32F as i32, w, h, 0, glow::RGBA, glow::FLOAT,
+            glow::PixelUnpackData::Slice(data.map(bytemuck::cast_slice)));
+        for (p, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+        }
+        let fbo = gl.create_framebuffer()?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        if status != glow::FRAMEBUFFER_COMPLETE {
+            gl.delete_framebuffer(fbo);
+            gl.delete_texture(tex);
+            return Err(format!("float target incomplete: 0x{status:x}"));
+        }
+        Ok(Target { fbo, tex })
+    }
+}
+
+/// gl-base.js `createPingPong`: read one, write the other, swap.
+pub(crate) struct PingPong {
+    targets: [Target; 2],
+    read: usize,
+}
+
+impl PingPong {
+    pub(crate) unsafe fn new(gl: &glow::Context, w: i32, h: i32, seed: &[f32]) -> Result<Self, String> {
+        unsafe {
+            let a = float_target(gl, w, h, Some(seed))?;
+            let b = float_target(gl, w, h, None).inspect_err(|_| free(gl, a))?;
+            Ok(Self { targets: [a, b], read: 0 })
+        }
+    }
+    pub(crate) fn read(&self) -> Target {
+        self.targets[self.read]
+    }
+    pub(crate) fn write(&self) -> Target {
+        self.targets[1 - self.read]
+    }
+    pub(crate) fn swap(&mut self) {
+        self.read = 1 - self.read;
+    }
+    pub(crate) unsafe fn free(&self, gl: &glow::Context) {
+        unsafe {
+            for t in self.targets {
+                free(gl, t);
+            }
+        }
+    }
+}
+
+pub(crate) unsafe fn free(gl: &glow::Context, t: Target) {
+    unsafe {
+        gl.delete_framebuffer(t.fbo);
+        gl.delete_texture(t.tex);
+    }
+}
+
+/// Bind `tex` on `unit` with one filter for both min and mag, and either
+/// REPEAT or CLAMP_TO_EDGE wrapping: each pass asserts what it needs, since
+/// the display pass reuses the sim's textures with another filter.
+pub(crate) unsafe fn sampler(gl: &glow::Context, unit: u32, tex: glow::Texture, filter: u32, repeat: bool) {
+    unsafe {
+        gl.active_texture(glow::TEXTURE0 + unit);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter as i32);
+        let wrap = if repeat { glow::REPEAT } else { glow::CLAMP_TO_EDGE };
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, wrap as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, wrap as i32);
+    }
 }
 
 /// Run `steps` in order; if one fails, `free` the ones already built

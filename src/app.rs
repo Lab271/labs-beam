@@ -1299,8 +1299,9 @@ impl Beam {
         }
         // The savers that draw their own passes compile once, whatever the
         // size; after the first round they are no-ops.
-        const OWN_PASSES: [fn(&eframe::glow::Context); 5] = [crate::weather::warm, crate::voronoi::warm,
-            crate::metaballs::warm, crate::reaction_diffusion::warm, crate::starfield::warm];
+        const OWN_PASSES: [fn(&eframe::glow::Context); 6] = [crate::weather::warm, crate::voronoi::warm,
+            crate::metaballs::warm, crate::reaction_diffusion::warm, crate::starfield::warm,
+            crate::wave_tank::warm];
         let shaders = crate::shader_saver::SAVERS.len();
         let total = shaders + OWN_PASSES.len();
         if self.warmed >= total || now.duration_since(self.warm_size.1) < Duration::from_secs(2) {

@@ -43,6 +43,7 @@ mod thumbs;
 mod transition;
 mod update;
 mod voronoi;
+mod wave_tank;
 mod weather;
 mod weather_source;
 mod weather_states;

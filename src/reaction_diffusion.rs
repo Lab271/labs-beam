@@ -12,8 +12,9 @@
 //!    substeps a frame, toroidal, with upwind advection.
 //! 3. DISPLAY -- B as a height field, lit, into the HDR post chain.
 //!
-//! The first ping-pong saver in Beam: [`PingPong`] is what Wave Tank,
-//! Physarum, Game of Life and the particle savers would reuse.
+//! The first ping-pong saver in Beam: [`PingPong`] (now in `gl_saver.rs`) is
+//! what Wave Tank uses, and Physarum, Game of Life and the particle savers
+//! would reuse.
 //!
 //! The simulation's GPU state outlives a frame, so it sits in a static slot
 //! tagged with the activation that owns it; the next activation (or a resize)
@@ -28,7 +29,7 @@ use eframe::egui::{self, Rect};
 use eframe::glow::{self, HasContext};
 
 use crate::filelog::log_error;
-use crate::gl_saver::{self, Lazy};
+use crate::gl_saver::{self, Lazy, PingPong, Target, float_target, free, sampler};
 use crate::screensaver::Rng;
 use crate::shader_saver::{self, Bloom};
 use crate::weather::luminance_scale;
@@ -313,81 +314,6 @@ pub fn warm(gl: &glow::Context) {
     GPU.warm(gl, setup);
 }
 
-#[derive(Clone, Copy)]
-struct Target {
-    fbo: glow::Framebuffer,
-    tex: glow::Texture,
-}
-
-/// gl-base.js `createFloatTarget`: RGBA32F, NEAREST, for state that must
-/// round-trip exactly. Each pass sets the filter and wrap it needs.
-unsafe fn float_target(gl: &glow::Context, w: i32, h: i32, data: Option<&[f32]>) -> Result<Target, String> {
-    unsafe {
-        let tex = gl.create_texture()?;
-        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA32F as i32, w, h, 0, glow::RGBA, glow::FLOAT,
-            glow::PixelUnpackData::Slice(data.map(bytemuck::cast_slice)));
-        for (p, v) in [
-            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
-            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
-            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-        ] {
-            gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-        }
-        let fbo = gl.create_framebuffer()?;
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
-        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-        if status != glow::FRAMEBUFFER_COMPLETE {
-            gl.delete_framebuffer(fbo);
-            gl.delete_texture(tex);
-            return Err(format!("float target incomplete: 0x{status:x}"));
-        }
-        Ok(Target { fbo, tex })
-    }
-}
-
-/// gl-base.js `createPingPong`: read one, write the other, swap.
-pub struct PingPong {
-    targets: [Target; 2],
-    read: usize,
-}
-
-impl PingPong {
-    unsafe fn new(gl: &glow::Context, w: i32, h: i32, seed: &[f32]) -> Result<Self, String> {
-        unsafe {
-            let a = float_target(gl, w, h, Some(seed))?;
-            let b = float_target(gl, w, h, None).inspect_err(|_| free(gl, a))?;
-            Ok(Self { targets: [a, b], read: 0 })
-        }
-    }
-    fn read(&self) -> Target {
-        self.targets[self.read]
-    }
-    fn write(&self) -> Target {
-        self.targets[1 - self.read]
-    }
-    fn swap(&mut self) {
-        self.read = 1 - self.read;
-    }
-    unsafe fn free(&self, gl: &glow::Context) {
-        unsafe {
-            for t in self.targets {
-                free(gl, t);
-            }
-        }
-    }
-}
-
-unsafe fn free(gl: &glow::Context, t: Target) {
-    unsafe {
-        gl.delete_framebuffer(t.fbo);
-        gl.delete_texture(t.tex);
-    }
-}
-
 /// The running simulation's textures, tagged with the activation and grid
 /// they belong to.
 struct Sim {
@@ -473,19 +399,6 @@ impl ReactionDiffusion {
             draw(painter.gl(), [v.left_px, v.from_bottom_px, v.width_px, v.height_px], &frame);
         });
         painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
-    }
-}
-
-unsafe fn sampler(gl: &glow::Context, unit: u32, tex: glow::Texture, filter: u32, repeat: bool) {
-    unsafe {
-        gl.active_texture(glow::TEXTURE0 + unit);
-        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter as i32);
-        if repeat {
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
-        }
     }
 }
 
