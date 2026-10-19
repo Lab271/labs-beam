@@ -61,7 +61,9 @@ Pro MK.2 cards (PCIe x4 Gen2 each, separate root ports), NVIDIA RTX PRO
 
 - Pin every action to a full commit SHA.
 - Open a PR rather than pushing to `main`. CI runs on PRs to `main` and on
-  `main` (macOS + Windows), and every PR also gets an installer build.
+  `main` (macOS + Windows). A PR that touches packaging (`packaging/`,
+  `release.yml`, `build.rs`, `Cargo.toml`/`Cargo.lock`) also gets an
+  installer build.
 - Releases: `gh workflow run release.yml -f publish=true`, from `main`.
   Tags `v*`; the version comes from the commits.
 

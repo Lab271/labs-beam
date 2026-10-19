@@ -43,8 +43,12 @@ CI never packages, so packaging breaks surface only at release (#86).
 **Keep.** Prototype: the `Test` job in `ci.yml` runs on macOS and Windows,
 with `cargo clippy --all-targets --locked -- -D warnings` and
 `cargo test --locked`, on a cached build; `release.yml` runs the tests before
-each platform's build and packages the installers on every PR -- which closes
-the "packaging only breaks at release" gap. Missing: a pinned
+each platform's build, and packages the installers on every PR that can change
+the packaging (`packaging/`, `release.yml`, `build.rs`, `Cargo.toml`,
+`Cargo.lock`) -- which closes the "packaging only breaks at release" gap
+without paying Windows minutes for code-only PRs. A code-only PR gets no
+release-profile build; the push to `main` builds release (`ci.yml`, "Warm the
+release cache"), so a release-only break shows there, before any release. Missing: a pinned
 `rust-toolchain.toml` used by every workflow, and a JUnit summary
 (`cargo nextest`). `rustfmt` is a fresh choice:
 the "don't reformat" constraint does not apply to new code.

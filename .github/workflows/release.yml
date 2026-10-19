@@ -8,15 +8,22 @@ name: Release
 # version is written into Cargo.toml and Info.plist at build time only.
 #
 # `publish: false` (the default) builds and uploads the installers as workflow
-# artifacts and stops. Pull requests get the same build automatically
-# (version MA.(MI+1).0-pr.N, never published), so packaging is checked
-# before it reaches main. For speed a pull request skips the tests (ci.yml
-# runs them) and builds macOS for Apple silicon only, not universal.
+# artifacts and stops. A pull request that can change what is packaged
+# (the `paths` below) gets the same build automatically (version
+# MA.(MI+1).0-pr.N, never published), so packaging is checked before it
+# reaches main. Code-only pull requests don't: ci.yml builds and tests them,
+# and Windows minutes are the expensive part. For speed a pull request skips
+# the tests (ci.yml runs them) and builds macOS for Apple silicon only.
 
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
+    paths:
+      - '.github/workflows/release.yml'
+      - 'packaging/**'
+      - 'build.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
     inputs:
       publish:
