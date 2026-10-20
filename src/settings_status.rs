@@ -3,6 +3,8 @@
 //! What the Settings dialog says, kept apart from how it draws it -- the
 //! counterpart of `settings-status.js`, and unit tested for the same reason.
 
+use std::path::Path;
+
 use crate::remote_key::Last;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,24 @@ pub fn input_key_label(enabled_index: Option<usize>) -> &'static str {
     match enabled_index {
         None => "–",
         Some(i) => ["1", "2", "3", "4"].get(i).copied().unwrap_or("·"),
+    }
+}
+
+/// The line under the Settings dialog: where changes go, or why they do not.
+pub fn save_status(path: Option<&Path>, unreadable: Option<(&Path, &str)>) -> (Tone, String) {
+    if let Some((p, e)) = unreadable {
+        return (
+            Tone::Warn,
+            format!(
+                "Could not read {} ({e}). Running on defaults; changes are NOT saved. \
+                 Restart Beam once the file is readable.",
+                p.display()
+            ),
+        );
+    }
+    match path {
+        Some(p) => (Tone::Ok, format!("Changes save automatically to {}", p.display())),
+        None => (Tone::Off, "Test mode: changes apply now but are not saved.".into()),
     }
 }
 
@@ -160,6 +180,16 @@ pub fn orphan_banner_text(orphans: &[crate::reference::Orphan]) -> Option<String
 mod tests {
     use super::*;
     use crate::reference::Orphan;
+
+    #[test]
+    fn save_status_warns_about_an_unreadable_file() {
+        let p = Path::new("/x/settings.json");
+        let (tone, text) = save_status(None, Some((p, "Permission denied")));
+        assert_eq!(tone, Tone::Warn);
+        assert!(text.contains("/x/settings.json") && text.contains("NOT saved"), "{text}");
+        assert_eq!(save_status(Some(p), None), (Tone::Ok, "Changes save automatically to /x/settings.json".into()));
+        assert_eq!(save_status(None, None), (Tone::Off, "Test mode: changes apply now but are not saved.".into()));
+    }
 
     #[test]
     fn no_banner_without_orphans() {

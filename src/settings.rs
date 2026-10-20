@@ -301,10 +301,21 @@ pub enum Origin {
     Defaults,
     /// The file did not parse. It was moved aside, not overwritten.
     Recovered { backup: PathBuf, error: String },
+    /// The file exists but could not be read, even after retrying. Nothing is
+    /// written this session.
+    Unreadable { error: String },
 }
+
+/// Tries at reading the settings file before giving up on it (#58): a sync
+/// client, antivirus scan or an editor can hold it for a moment.
+const READ_TRIES: u32 = 3;
+const READ_RETRY_PAUSE: Duration = Duration::from_millis(200);
 
 pub struct Store {
     path: Option<PathBuf>,
+    /// Set instead of `path` when the file could not be read: the session
+    /// writes nothing, and the dialog says why.
+    unreadable: Option<(PathBuf, String)>,
     dirty_since: Option<Instant>,
 }
 
@@ -322,22 +333,81 @@ pub fn parse(text: &str) -> Result<Settings, serde_json::Error> {
     Ok(s)
 }
 
-/// Load from `path`, else import from `electron`, else defaults.
+/// Read `path`, trying up to `READ_TRIES` times. NotFound and InvalidData are
+/// answers, not glitches, and return at once.
+fn read_with_retry(
+    path: &Path,
+    read: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    pause: &mut dyn FnMut(Duration),
+) -> std::io::Result<String> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match read(path) {
+            Ok(text) => return Ok(text),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => return Err(e),
+            Err(e) => {
+                log_warn!("[Settings] cannot read {} (try {tries} of {READ_TRIES}): {e}", path.display());
+                if tries >= READ_TRIES {
+                    return Err(e);
+                }
+                pause(READ_RETRY_PAUSE);
+            }
+        }
+    }
+}
+
+/// Load from `path`, else import from `electron`, else defaults. Only the
+/// tests call this now; `Store` goes through `load_with`.
+#[cfg(test)]
 pub fn load_from(path: &Path, electron: Option<&Path>) -> (Settings, Origin) {
-    match std::fs::read_to_string(path) {
+    load_with(path, electron, &mut |p| std::fs::read_to_string(p), &mut std::thread::sleep)
+}
+
+/// Move a file that cannot be used aside, so it is never overwritten.
+/// If the move fails there is no copy to keep, so the file must not be
+/// overwritten either: the session is Unreadable instead.
+fn recover(path: &Path, error: String, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> (Settings, Origin) {
+    let backup = path.with_extension(format!(
+        "json.corrupt-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    ));
+    match rename(path, &backup) {
+        Ok(()) => (Settings::default(), Origin::Recovered { backup, error }),
+        Err(e) => (Settings::default(), Origin::Unreadable { error: format!("{error}; and it could not be moved aside: {e}") }),
+    }
+}
+
+/// `load_from` with the read and the pause between tries given, so the retry
+/// can be tested without a real locked file or a real sleep.
+pub(crate) fn load_with(
+    path: &Path,
+    electron: Option<&Path>,
+    read: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    pause: &mut dyn FnMut(Duration),
+) -> (Settings, Origin) {
+    load_with_rename(path, electron, read, pause, &mut |a, b| std::fs::rename(a, b))
+}
+
+/// `load_with` with the move-aside given too, so its failure can be tested.
+pub(crate) fn load_with_rename(
+    path: &Path,
+    electron: Option<&Path>,
+    read: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+    pause: &mut dyn FnMut(Duration),
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> (Settings, Origin) {
+    match read_with_retry(path, read, pause) {
         Ok(text) => match parse(&text) {
             Ok(s) => return (s, Origin::Own),
-            Err(e) => {
-                let backup = path.with_extension(format!(
-                    "json.corrupt-{}",
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-                ));
-                let _ = std::fs::rename(path, &backup);
-                return (Settings::default(), Origin::Recovered { backup, error: e.to_string() });
-            }
+            Err(e) => return recover(path, e.to_string(), rename),
         },
+        // Not valid UTF-8: as corrupt as a file that does not parse.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return recover(path, e.to_string(), rename),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            log_warn!("[Settings] cannot read {}: {e}", path.display());
+            // The file is there but unreadable. Importing Electron's now, and
+            // writing it over this one, would destroy the wall's settings (#58).
+            return (Settings::default(), Origin::Unreadable { error: e.to_string() });
         }
         Err(_) => {}
     }
@@ -364,10 +434,20 @@ impl Store {
     /// real files. `None` loads nothing and never writes -- and never
     /// migrates: a test run has no file to migrate.
     pub(crate) fn open_at(path: Option<PathBuf>, electron: Option<&Path>) -> (Settings, Self) {
+        Self::open_with(path, electron, &mut |p| std::fs::read_to_string(p), &mut std::thread::sleep)
+    }
+
+    /// `open_at` with the read and the pause given (see `load_with`).
+    pub(crate) fn open_with(
+        path: Option<PathBuf>,
+        electron: Option<&Path>,
+        read: &mut dyn FnMut(&Path) -> std::io::Result<String>,
+        pause: &mut dyn FnMut(Duration),
+    ) -> (Settings, Self) {
         let Some(p) = &path else {
-            return (Settings::default(), Self { path: None, dirty_since: None });
+            return (Settings::default(), Self { path: None, unreadable: None, dirty_since: None });
         };
-        let (mut settings, origin) = load_from(p, electron);
+        let (mut settings, origin) = load_with(p, electron, read, pause);
         match &origin {
             Origin::Own => log_info!("[Settings] loaded {}", p.display()),
             Origin::ImportedFromElectron(from) => log_info!("[Settings] imported layout from {}", from.display()),
@@ -375,6 +455,11 @@ impl Store {
             Origin::Recovered { backup, error } => {
                 log_warn!("[Settings] {} did not parse ({error}); moved to {}", p.display(), backup.display())
             }
+            Origin::Unreadable { error } => log_error!(
+                "[Settings] could not read {} after {READ_TRIES} tries ({error}); running on DEFAULTS and NOT saving \
+                 anything this session, so the file is left as it is. Restart Beam once the file is readable.",
+                p.display()
+            ),
         }
         // Only a file that carried real Art-Net settings can be migrated.
         // Defaults and a recovered (corrupt) file leave it undecided: writing
@@ -387,7 +472,11 @@ impl Store {
                 if settings.artnet_enabled { "enabled" } else { "not enabled" },
             );
         }
-        let mut store = Self { path, dirty_since: None };
+        // An unreadable file gets no path, so every write returns early.
+        let mut store = match &origin {
+            Origin::Unreadable { error } => Self { path: None, unreadable: path.map(|p| (p, error.clone())), dirty_since: None },
+            _ => Self { path, unreadable: None, dirty_since: None },
+        };
         // An import, or a migration, is written straight away, so it happens
         // exactly once.
         if !matches!(origin, Origin::Own) || migrated {
@@ -399,6 +488,17 @@ impl Store {
     /// Where settings are written; None in mock and review runs.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// The file that could not be read, and why; this session saves nothing.
+    pub fn read_error(&self) -> Option<(&Path, &str)> {
+        self.unreadable.as_ref().map(|(p, e)| (p.as_path(), e.as_str()))
+    }
+
+    /// Mock and review runs: no file at all. Not an unreadable one, which also
+    /// has no path but must not be treated as a place to test freely.
+    pub fn is_test_run(&self) -> bool {
+        self.path.is_none() && self.unreadable.is_none()
     }
 
     pub fn mark_dirty(&mut self) {
@@ -738,5 +838,142 @@ mod tests {
         let (s, store) = Store::open_at(None, None);
         assert_eq!(s.beam_developer_mode, None);
         assert!(store.path().is_none());
+    }
+
+    fn denied(_: &Path) -> std::io::Result<String> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_overwritten() {
+        let dir = scratch("unreadable");
+        let own = dir.join("settings.json");
+        let bytes = r#"{"centerGap": 90, "artnetEnabled": true}"#;
+        std::fs::write(&own, bytes).unwrap();
+        let mut pauses = vec![];
+        let (s, mut store) = Store::open_with(Some(own.clone()), None, &mut denied, &mut |d| pauses.push(d));
+        assert_eq!(s, Settings::default());
+        assert!(store.path().is_none());
+        assert!(store.read_error().is_some());
+        assert!(!store.is_test_run());
+        assert_eq!(pauses.len(), 2);
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), bytes);
+        assert!(!own.with_extension("json.tmp").exists());
+        store.mark_dirty();
+        store.flush(&s);
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), bytes);
+        assert!(!own.with_extension("json.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_directory_at_the_settings_path_is_left_alone() {
+        let dir = scratch("directory");
+        let (own, electron) = (dir.join("egui/settings.json"), dir.join("electron/settings.json"));
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("child"), "x").unwrap();
+        std::fs::create_dir_all(electron.parent().unwrap()).unwrap();
+        std::fs::write(&electron, ELECTRON).unwrap();
+
+        let (s, store) = Store::open_with(Some(own.clone()), Some(&electron), &mut |p| std::fs::read_to_string(p), &mut |_| {});
+        assert_ne!(s.center_gap, 80.0);
+        assert_eq!(s, Settings::default());
+        assert!(store.path().is_none());
+        assert!(own.is_dir());
+        assert!(own.join("child").exists());
+        assert!(!own.with_extension("json.tmp").exists());
+
+        let (_, origin) = load_with(&own, Some(&electron), &mut |p| std::fs::read_to_string(p), &mut |_| {});
+        assert!(matches!(origin, Origin::Unreadable { .. }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_transient_read_error_is_retried() {
+        let dir = scratch("transient");
+        let own = dir.join("settings.json");
+        let text = r#"{"centerGap": 90}"#;
+        std::fs::write(&own, text).unwrap();
+        let mut failed = false;
+        let mut pauses = vec![];
+        let (s, store) = Store::open_with(
+            Some(own.clone()),
+            None,
+            &mut |_| {
+                if failed {
+                    Ok(text.to_owned())
+                } else {
+                    failed = true;
+                    Err(std::io::Error::other("sharing violation"))
+                }
+            },
+            &mut |d| pauses.push(d),
+        );
+        assert_eq!(s.center_gap, 90.0);
+        assert_eq!(pauses, [Duration::from_millis(200)]);
+        assert!(store.path().is_some());
+        assert!(store.read_error().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn not_found_imports_and_writes_without_retrying() {
+        let dir = scratch("not-found-import");
+        let (own, electron) = (dir.join("egui/settings.json"), dir.join("electron/settings.json"));
+        std::fs::create_dir_all(electron.parent().unwrap()).unwrap();
+        std::fs::write(&electron, ELECTRON).unwrap();
+        let mut pauses = vec![];
+        let (s, store) = Store::open_with(Some(own.clone()), Some(&electron), &mut |p| std::fs::read_to_string(p), &mut |d| pauses.push(d));
+        assert_eq!(s.center_gap, 80.0);
+        assert!(pauses.is_empty());
+        assert!(store.path().is_some());
+        assert!(own.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn not_found_without_electron_uses_defaults_and_writes() {
+        let dir = scratch("not-found-defaults");
+        let own = dir.join("settings.json");
+        let mut pauses = vec![];
+        let (s, store) = Store::open_with(Some(own.clone()), None, &mut |p| std::fs::read_to_string(p), &mut |d| pauses.push(d));
+        assert_eq!(s, Settings::default());
+        assert!(pauses.is_empty());
+        assert!(store.path().is_some());
+        assert!(own.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_utf8_is_moved_aside() {
+        let dir = scratch("invalid-utf8");
+        let own = dir.join("settings.json");
+        let bytes = [0xffu8, 0xfe, b'{'];
+        std::fs::write(&own, bytes).unwrap();
+        let mut pauses = vec![];
+        let (s, origin) = load_with(&own, None, &mut |p| std::fs::read_to_string(p), &mut |d| pauses.push(d));
+        assert_eq!(s, Settings::default());
+        let Origin::Recovered { backup, .. } = origin else { panic!("{origin:?}") };
+        assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+        assert!(pauses.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_file_that_cannot_be_moved_aside_is_not_overwritten() {
+        let dir = scratch("rename-fails");
+        let own = dir.join("settings.json");
+        std::fs::write(&own, "{ not json").unwrap();
+        let (s, origin) = load_with_rename(
+            &own,
+            None,
+            &mut |p| std::fs::read_to_string(p),
+            &mut |_| {},
+            &mut |_, _| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+        );
+        assert_eq!(s, Settings::default());
+        assert!(matches!(origin, Origin::Unreadable { .. }), "{origin:?}");
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "{ not json");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
