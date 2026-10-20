@@ -18,6 +18,7 @@
 //! | `--mock-fault=dark\|stall\|fail` | Prototype only: the last mock input goes dark, stalls after 10 s, or fails to open -- to watch the health policy reopen it. |
 //! | `--developer` | Prototype only: developer mode on for this run (`developer.rs` lists what it unlocks), whatever settings.json says and without writing it. Honoured on real runs too. `--artnet-url` implies it. |
 //! | `--fullscreen` / `--windowed` | Prototype only: start fullscreen and borderless, or in a window, whatever the build. An installed copy starts fullscreen with no flags (ADR 0004). |
+//! | `--ui-scale=N\|auto` | The overlay UI's size for this run, 0.5-3 (ADR 0054), over `beamUiScale` in settings.json. Honoured on real runs, never written, and not a test run: settings are still saved. |
 //! | `--artnet-url=URL` | Prototype only: Art-Net on, against URL, for this run. Honoured only where settings are never written (`--mock`, review runs), which is also where settings.json is not read -- so a test relay can never end up in the wall's file. |
 //!
 //! Unknown `--` arguments are collected rather than ignored, so a typo like
@@ -53,6 +54,8 @@ pub struct Flags {
     pub developer: bool,
     /// `Some(true)` for `--fullscreen`, `Some(false)` for `--windowed`.
     pub fullscreen: Option<bool>,
+    /// `--ui-scale=N|auto`, the overlay scale for this run.
+    pub ui_scale: Option<crate::ui_scale::UiScale>,
     pub unrecognised: Vec<String>,
 }
 
@@ -72,6 +75,7 @@ impl Default for Flags {
             artnet_url: None,
             developer: false,
             fullscreen: None,
+            ui_scale: None,
             unrecognised: Vec::new(),
         }
     }
@@ -137,6 +141,10 @@ where
             ("--developer", None) => flags.developer = true,
             ("--fullscreen", None) => flags.fullscreen = Some(true),
             ("--windowed", None) => flags.fullscreen = Some(false),
+            ("--ui-scale", Some(v)) => match crate::ui_scale::parse_flag(v) {
+                Some(x) => flags.ui_scale = Some(x),
+                None => flags.unrecognised.push(arg.to_owned()),
+            },
             _ => flags.unrecognised.push(arg.to_owned()),
         }
     }
@@ -292,6 +300,19 @@ mod tests {
         assert_eq!(f.unrecognised, ["--nosignal", "--mock=lots", "--screensaver-delay"]);
         assert!(!f.no_signal);
         assert_eq!(f.mock, None);
+    }
+
+    #[test]
+    fn ui_scale_flag() {
+        use crate::ui_scale::UiScale;
+        assert_eq!(parse(["--ui-scale=1.5"]).ui_scale, Some(UiScale::Fixed(1.5)));
+        assert_eq!(parse(["--ui-scale=auto"]).ui_scale, Some(UiScale::Auto));
+        assert_eq!(parse(["beam"]).ui_scale, None);
+        for bad in ["--ui-scale=9", "--ui-scale=big", "--ui-scale"] {
+            let f = parse([bad]);
+            assert_eq!(f.ui_scale, None);
+            assert_eq!(f.unrecognised, [bad]);
+        }
     }
 
     #[test]

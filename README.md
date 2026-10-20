@@ -16,6 +16,7 @@ cargo run --release -- --mock=2 --no-signal   # split-flap board
 cargo run --release -- --mock=1 --no-signal --screensaver-delay=0 --screensaver=plasma
 cargo run --release                           # real capture devices (nokhwa)
 cargo run --release -- --test-pattern --hud   # two 4K60 inputs, frame-rate overlay
+cargo run --release -- --mock=2 --ui-scale=1.5   # overlay size for this run (Settings, Layout: Control size; default auto)
 cargo run --release -- --mock=2 --developer     # developer mode for this run: gated features (Art-Net) appear
 cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail)
 cargo test
@@ -102,6 +103,10 @@ disabled and carries on.
 Every change is written 300 ms after it settles, atomically. A file that does
 not parse is moved aside to `settings.json.corrupt-<time>` rather than
 overwritten.
+
+The size of the overlays (dropdown, legend, Settings) is `beamUiScale`:
+`"auto"` (from the screen: 1.75 on the wall) or 0.5-3, set under Settings,
+Layout, Control size. Beam-only; see [ADR 0054](docs/adr/0054-scale-the-overlays-not-the-wall.md).
 
 What the import from Electron carries over:
 

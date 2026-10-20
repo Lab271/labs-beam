@@ -72,4 +72,9 @@ file's `artnetEnabled` and written once, so the wall, which had Art-Net on
 before it was gated, keeps it across the update. An explicit value is never
 overwritten, and test runs, which read no file, never migrate.
 
+The overlay size (#73) is `beamUiScale`, for the same reason: `"auto"` or a
+number, 0.5-3. It is kept as JSON, anything else reads as auto and is written
+back as found, and it is absent -- never written -- until the user picks a
+size in Settings, Layout ([0054](0054-scale-the-overlays-not-the-wall.md)).
+
 Still open: a schema version field.

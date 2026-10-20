@@ -17,7 +17,7 @@ D1 and D3-D6 decided 2026-10-13; see the ADRs' "Decided" sections.
 | D5 | Single-instance lock, display-sleep inhibitor, crash relaunch: app, startup script, or neither? | [0005](0005-no-single-instance-sleep-inhibit-or-relaunch.md) |
 | D6 | Sign the builds? | [0049](0049-builds-are-unsigned.md) |
 | D7 | Should the egui app's screensaver seeds reproduce Electron's (port mulberry32 + FNV-1a)? | [0022](0022-seed-every-activation.md) |
-| D8 | Picker size on the wall: 128x72 tiles fill only the top-left of each ~3000 px half. | [0033](0033-controls-laid-over-the-wall.md) |
+| D8 | ~~Picker size on the wall: 128x72 tiles fill only the top-left of each ~3000 px half.~~ Decided: the overlays scale, the wall does not. | [0054](0054-scale-the-overlays-not-the-wall.md) |
 | D9 | `layoutMode: null` -- real screen-based detection, or drop the idea and default to dual (what actually happens)? | [0036](0036-layout-geometry.md) |
 | D10 | Number keys silently override per-half choices in dual + Multi-view. Keep, or a per-side key scheme? | [0031](0031-what-a-picker-tap-sets.md) |
 | D11 | Should screensavers get an app-state parameter? Weather (module singleton) and Split Flap (`setMessages`) each worked around its absence differently. | [0021](0021-screensaver-registry-contract.md) |
