@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's metaballs.js FRAG by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's metaballs.js FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
 
 uniform vec3 iResolution;

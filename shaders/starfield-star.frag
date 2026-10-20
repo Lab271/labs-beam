@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's starfield.js STAR_FRAG by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's starfield.js STAR_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
 
 in vec2 vLocal;

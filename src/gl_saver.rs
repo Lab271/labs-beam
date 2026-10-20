@@ -3,7 +3,7 @@
 //! Plumbing shared by the savers that draw their own passes (issue #10):
 //! Voronoi, Metaballs, Starfield Warp, Reaction Diffusion, Wave Tank and
 //! Strange Attractor. Their GLSL is
-//! the Electron app's, generated into `shaders/` by `extract.mjs`; what was
+//! the Electron app's, ported into `shaders/`, and Beam's own source since #10; what was
 //! JS orchestration around it is Rust in each saver's module.
 //!
 //! Each saver keeps its compiled programs in a [`Lazy`] for the life of the
@@ -252,11 +252,11 @@ pub fn aspect(w: f32, h: f32) -> f32 {
     w.max(1.0) / h.max(1.0)
 }
 
-/// Every complete program `extract.mjs` writes: the generated banner, then
+/// Every ported program: the provenance banner, then
 /// the desktop header in place of `#version 300 es` + `precision`.
 #[cfg(test)]
-pub fn assert_generated(name: &str, src: &str) {
-    assert!(src.starts_with("// GENERATED from labs-input-viewer's "), "{name}: not generated");
+pub fn assert_ported(name: &str, src: &str) {
+    assert!(src.starts_with("// Ported from labs-input-viewer's "), "{name}: no provenance banner");
     assert_eq!(src.lines().nth(1), Some("#version 330 core"), "{name}");
     assert!(src.contains("void main()"), "{name}");
     assert!(!src.contains("${"), "{name}: an unevaluated template");

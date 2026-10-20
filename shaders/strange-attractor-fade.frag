@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's strange-attractor.js FADE_FRAG by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's strange-attractor.js FADE_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform float uFadeAlpha;
 out vec4 outColor;

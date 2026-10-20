@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's strange-attractor.js DRAW_VERT by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's strange-attractor.js DRAW_VERT; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform sampler2D uState;
 uniform float uSide;

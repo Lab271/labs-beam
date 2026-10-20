@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's wave-tank.js SIM_FRAG by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's wave-tank.js SIM_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform sampler2D uState;   // r = current height, g = previous height
 uniform vec2 uTexel;
