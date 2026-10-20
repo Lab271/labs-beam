@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's strange-attractor.js DRAW_FRAG by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's strange-attractor.js DRAW_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
 
 vec3 cosinePalette(float t, vec3 phase) {

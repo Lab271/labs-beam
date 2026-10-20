@@ -11,8 +11,8 @@
 //!
 //! Two GPU passes into the shared HDR post chain (`shader_saver::render`):
 //! the sky as one fullscreen shader, then instanced precipitation with
-//! premultiplied blending. Both shaders are generated from `weather.js` by
-//! `shaders/extract.mjs`. The readout line is drawn with egui's painter on
+//! premultiplied blending. Both shaders were ported from `weather.js`.
+//! The readout line is drawn with egui's painter on
 //! top rather than through a glyph atlas in the scene (ADR 0029, Adapt): it
 //! is one short line, so it skips bloom and ACES, which only dimmed it a
 //! little in Electron.

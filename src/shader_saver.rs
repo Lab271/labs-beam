@@ -4,9 +4,9 @@
 //! shaders byte for byte, plus its post-FX chain (HDR scene -> bloom mips ->
 //! ACES -> dither).
 //!
-//! The GLSL in `shaders/` is generated from the Electron sources by
-//! `shaders/extract.mjs`, so a tuning change there is one regenerate away
-//! rather than a hand port. Only the header differs: desktop GLSL 3.30, which is
+//! The GLSL in `shaders/` was ported from the Electron sources and is Beam's
+//! own since #10: edit it in place. Only the header differs from Electron's:
+//! desktop GLSL 3.30, which is
 //! what eframe's glow backend gets on macOS and Windows, instead of ES 3.00.
 //! The render options below are transcribed from each saver's
 //! `createShaderScreensaver(...)` call; the chain's defaults (ACES, dither,

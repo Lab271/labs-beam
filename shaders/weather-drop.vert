@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's weather.js DROP_VERT by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's weather.js DROP_VERT; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform vec2 uQuadScale;    // pixel -> clip, per axis
 uniform float uTime;

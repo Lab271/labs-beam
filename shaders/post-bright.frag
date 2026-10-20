@@ -1,4 +1,4 @@
-// GENERATED from post-fx.js BRIGHT_PASS by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's post-fx.js BRIGHT_PASS; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform sampler2D uSrc;
 uniform vec2 uTexel;
