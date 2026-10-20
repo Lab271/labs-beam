@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //! Plumbing shared by the savers that draw their own passes (issue #10):
-//! Voronoi, Metaballs, Starfield Warp, Reaction Diffusion and Wave Tank. Their GLSL is
+//! Voronoi, Metaballs, Starfield Warp, Reaction Diffusion, Wave Tank and
+//! Strange Attractor. Their GLSL is
 //! the Electron app's, generated into `shaders/` by `extract.mjs`; what was
 //! JS orchestration around it is Rust in each saver's module.
 //!
@@ -22,6 +23,30 @@ use crate::filelog::{log_error, log_info};
 /// The JS savers' frame delta cap, gl-base.js `MAX_DT`: a hitch of a second
 /// must not throw a simulation forward by a second.
 pub const MAX_DT: f32 = 0.05;
+
+/// gl-base.js `particleSide`: the side of a square particle texture for a
+/// canvas of `w` x `h` pixels. Scales with canvas area, in steps of 8, never
+/// below `base` (the count tuned at 1080p) and never above `cap`, which bounds
+/// the worst-case GPU cost.
+pub fn particle_side(w: i32, h: i32, base: i32, cap: i32) -> i32 {
+    let ratio = f64::from(w.max(1)) * f64::from(h.max(1)) / (1920.0 * 1080.0);
+    if ratio <= 1.0 {
+        return base;
+    }
+    let scaled = ((f64::from(base) * ratio.sqrt() / 8.0).round() * 8.0) as i32;
+    cap.min(base.max(scaled))
+}
+
+/// gl-base.js `fadeAlphaForHalfLife`: the alpha of a black fade quad that
+/// halves a trail every `half_life` seconds of wall clock, whatever the frame
+/// rate. A half life of zero (or less) clears at once.
+pub fn fade_alpha(dt: f32, half_life: f32) -> f32 {
+    if half_life.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return 1.0;
+    }
+    let keep = 2f32.powf(-dt.max(0.0) / half_life);
+    (1.0 - keep).clamp(0.0, 1.0)
+}
 
 enum Slot<T> {
     Uninit,

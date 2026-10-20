@@ -38,6 +38,7 @@ mod settings_status;
 mod shortcuts;
 mod single_instance;
 mod starfield;
+mod strange_attractor;
 mod testpattern;
 mod thumbs;
 mod transition;

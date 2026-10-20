@@ -39,7 +39,7 @@ beside a real copy.
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
-| Voronoi, Metaballs, Reaction Diffusion, Starfield Warp, Wave Tank: Electron's GLSL, orchestration in Rust | `voronoi.rs`, `metaballs.rs`, `reaction_diffusion.rs`, `starfield.rs`, `wave_tank.rs`, `gl_saver.rs` | same names `.js` |
+| Voronoi, Metaballs, Reaction Diffusion, Starfield Warp, Wave Tank, Strange Attractor: Electron's GLSL, orchestration in Rust | `voronoi.rs`, `metaballs.rs`, `reaction_diffusion.rs`, `starfield.rs`, `wave_tank.rs`, `strange_attractor.rs`, `gl_saver.rs` | same names `.js` |
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
 | Audio paired with its card, per-half volume | `audio.rs`, `audio/` | `startVideoStream` |
 | Output volume sets the OS master volume (WASAPI, CoreAudio) | `os_volume.rs` | `set-system-volume` |

@@ -1,0 +1,16 @@
+// GENERATED from labs-input-viewer's strange-attractor.js SIM_FRAG by extract.mjs -- do not edit.
+#version 330 core
+uniform sampler2D uState;  // xy = point position
+uniform vec2 uTexel;
+uniform vec4 uParams;      // a, b, c, d
+out vec4 outState;
+void main() {
+  vec2 uv = gl_FragCoord.xy * uTexel;
+  vec2 p = texture(uState, uv).xy;
+  float a = uParams.x, b = uParams.y, c = uParams.z, d = uParams.w;
+  vec2 np = vec2(
+    sin(a * p.y) + c * cos(a * p.x),
+    sin(b * p.x) + d * cos(b * p.y)
+  );
+  outState = vec4(np, 0.0, 1.0);
+}
