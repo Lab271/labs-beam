@@ -62,7 +62,7 @@ for (const name of SAVERS) {
 // Savers whose JS draws its own passes (issue #10): their shaders are module
 // constants, written out as complete programs, and the orchestration around
 // them is rewritten in Rust (voronoi.rs, metaballs.rs, starfield.rs,
-// reaction_diffusion.rs, wave_tank.rs). Same evaluation as Weather -- the templates
+// reaction_diffusion.rs, wave_tank.rs, strange_attractor.rs). Same evaluation as Weather -- the templates
 // interpolate module constants such as MAX_BLOBS and Z_SPAN, so they are
 // evaluated, never regex-substituted.
 const PROGRAMS = {
@@ -71,6 +71,7 @@ const PROGRAMS = {
   'starfield': { NEBULA_FRAG: 'starfield-nebula.frag', STAR_VERT: 'starfield-star.vert', STAR_FRAG: 'starfield-star.frag' },
   'reaction-diffusion': { PARAM_FRAG: 'reaction-diffusion-param.frag', SIM_FRAG: 'reaction-diffusion-sim.frag', DISPLAY_FRAG: 'reaction-diffusion-display.frag' },
   'wave-tank': { SIM_FRAG: 'wave-tank-sim.frag', DISPLAY_FRAG: 'wave-tank-display.frag' },
+  'strange-attractor': { SIM_FRAG: 'strange-attractor-sim.frag', DRAW_VERT: 'strange-attractor-draw.vert', DRAW_FRAG: 'strange-attractor-draw.frag', FADE_FRAG: 'strange-attractor-fade.frag' },
 }
 for (const [saver, consts] of Object.entries(PROGRAMS)) {
   const src = readFileSync(join(savers, `${saver}.js`), 'utf8')

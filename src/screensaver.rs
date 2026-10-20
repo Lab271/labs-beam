@@ -3,9 +3,9 @@
 //! No-signal screen: the split-flap board, then a screensaver.
 //!
 //! The Electron app has ~30 WebGL savers. Ported so far: the pure
-//! fragment-shader ones (`shader_saver.rs`), Weather (`weather.rs`), five
+//! fragment-shader ones (`shader_saver.rs`), Weather (`weather.rs`), six
 //! that draw their own passes (Voronoi, Metaballs, Reaction Diffusion,
-//! Starfield Warp, Wave Tank; see `gl_saver.rs`), plus two painter-only ones.
+//! Starfield Warp, Wave Tank, Strange Attractor; see `gl_saver.rs`), plus two painter-only ones.
 //! The lifecycle is Electron's: per-activation seed (logged, so a look can be
 //! reproduced), rotation every ten minutes, never repeating the last pick,
 //! and the DVD logo when a saver cannot start. A saver that depends on
@@ -106,7 +106,7 @@ impl Rng {
 pub const NAMES: &[&str] = &[
     "Plasma", "Flow Field", "Julia Family", "Burning Ship", "Moire Interference",
     "Weather", "Voronoi", "Metaballs", "Reaction Diffusion", "Starfield Warp",
-    "Wave Tank", "DVD Logo", "Lissajous",
+    "Wave Tank", "Strange Attractor", "DVD Logo", "Lissajous",
 ];
 const WEATHER: usize = 5;
 const VORONOI: usize = 6;
@@ -114,7 +114,8 @@ const METABALLS: usize = 7;
 const REACTION_DIFFUSION: usize = 8;
 const STARFIELD: usize = 9;
 const WAVE_TANK: usize = 10;
-const DVD: usize = 11;
+const STRANGE_ATTRACTOR: usize = 11;
+const DVD: usize = 12;
 
 /// Whether a saver will take a turn in the random rotation. Only Weather can
 /// decline, while there is no reading -- so a wall that is offline, or has
@@ -149,6 +150,7 @@ enum State {
     ReactionDiffusion(Box<crate::reaction_diffusion::ReactionDiffusion>),
     Starfield(Box<crate::starfield::Starfield>),
     WaveTank(Box<crate::wave_tank::WaveTank>),
+    StrangeAttractor(Box<crate::strange_attractor::StrangeAttractor>),
     Dvd(Box<crate::dvd::Dvd>),
     Lissajous { a: f32, b: f32, phase: f32, hue: f32 },
 }
@@ -165,6 +167,7 @@ impl Screensaver {
             REACTION_DIFFUSION => State::ReactionDiffusion(Box::new(crate::reaction_diffusion::ReactionDiffusion::new(seed))),
             STARFIELD => State::Starfield(Box::new(crate::starfield::Starfield::new(seed))),
             WAVE_TANK => State::WaveTank(Box::new(crate::wave_tank::WaveTank::new(seed))),
+            STRANGE_ATTRACTOR => State::StrangeAttractor(Box::new(crate::strange_attractor::StrangeAttractor::new(seed))),
             DVD => State::Dvd(Box::new(crate::dvd::Dvd::new(seed))),
             _ => State::Lissajous {
                 a: [1.0, 2.0, 3.0, 5.0][(rng.next_u64() % 4) as usize],
@@ -192,6 +195,7 @@ impl Screensaver {
             State::ReactionDiffusion(_) => crate::reaction_diffusion::failed(),
             State::Starfield(_) => crate::starfield::failed(),
             State::WaveTank(_) => crate::wave_tank::failed(),
+            State::StrangeAttractor(_) => crate::strange_attractor::failed(),
             _ => false,
         };
         if failed {
@@ -217,6 +221,7 @@ impl Screensaver {
             State::ReactionDiffusion(r) => r.paint(painter, rect, t, dt),
             State::Starfield(s) => s.paint(painter, rect, t, dt),
             State::WaveTank(w) => w.paint(painter, rect, t, dt),
+            State::StrangeAttractor(s) => s.paint(painter, rect, t, dt),
             State::Dvd(d) => d.paint(painter, rect, t),
             State::Lissajous { a, b, phase, hue } => {
                 let r = vec2(rect.width() * 0.45, rect.height() * 0.42);
@@ -367,6 +372,7 @@ mod tests {
         assert_eq!(NAMES[REACTION_DIFFUSION], "Reaction Diffusion");
         assert_eq!(NAMES[STARFIELD], "Starfield Warp");
         assert_eq!(NAMES[WAVE_TANK], "Wave Tank");
+        assert_eq!(NAMES[STRANGE_ATTRACTOR], "Strange Attractor");
         assert_eq!(NAMES[DVD], "DVD Logo");
     }
 
