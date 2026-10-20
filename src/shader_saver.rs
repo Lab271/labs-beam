@@ -56,6 +56,12 @@ void main() {
 
 const BLOOM_MIPS: usize = 6;
 
+/// Whether the bloom passes do anything: at intensity 0 the composite adds
+/// nothing, so [`render_flat`] skips them.
+fn bloom_runs(b: &Bloom) -> bool {
+    b.intensity != 0.0
+}
+
 /// A saver's `postFX.bloom`.
 pub struct Bloom {
     pub threshold: f32,
@@ -221,7 +227,7 @@ pub fn paint(gl: &glow::Context, saver: usize, viewport: [i32; 4], time: f32, fr
         let samples = sample_count(w, h, SAVERS[saver].antialias);
         let Some(prog) = gpu.scene_program(gl, saver, samples) else { return };
         let s = &SAVERS[saver];
-        gpu.post.run(gl, viewport, &s.bloom, s.exposure, |gl, w, h| {
+        gpu.post.run(gl, viewport, &s.bloom, s.exposure, TONEMAP_ACES, |gl, w, h| {
             gl.use_program(Some(prog));
             let u = |name: &str| gl.get_uniform_location(prog, name);
             gl.uniform_3_f32(u("iResolution").as_ref(), w as f32, h as f32, 1.0);
@@ -240,8 +246,21 @@ pub fn paint(gl: &glow::Context, saver: usize, viewport: [i32; 4], time: f32, fr
 /// triangle's VAO bound; it returns false to abandon the frame.
 pub fn render(gl: &glow::Context, viewport: [i32; 4], bloom: &Bloom, exposure: f32,
     scene: impl FnOnce(&glow::Context, i32, i32) -> bool) {
-    with_gpu(gl, |gpu| unsafe { gpu.post.run(gl, viewport, bloom, exposure, scene) });
+    with_gpu(gl, |gpu| unsafe { gpu.post.run(gl, viewport, bloom, exposure, TONEMAP_ACES, scene) });
 }
+
+/// [`render`] for a saver whose look is already display-referred (Wave
+/// Tank): no tonemap, no bloom (intensity 0 adds nothing; the passes still
+/// run), exposure 1. The chain then only clamps, encodes gamma and dithers,
+/// so values the saver wrote as linear come out exactly as written.
+pub fn render_flat(gl: &glow::Context, viewport: [i32; 4], scene: impl FnOnce(&glow::Context, i32, i32) -> bool) {
+    const FLAT: Bloom = Bloom { threshold: 1.0, knee: 0.5, intensity: 0.0, radius: 1.0 };
+    with_gpu(gl, |gpu| unsafe { gpu.post.run(gl, viewport, &FLAT, 1.0, TONEMAP_NONE, scene) });
+}
+
+/// The composite's `uTonemap` values.
+const TONEMAP_NONE: i32 = 0;
+const TONEMAP_ACES: i32 = 2;
 
 /// Compile and link a vertex + fragment pair; the info log on failure.
 pub unsafe fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, String> {
@@ -422,7 +441,7 @@ impl Post {
         }
     }
 
-    unsafe fn run(&mut self, gl: &glow::Context, vp: [i32; 4], b: &Bloom, exposure: f32,
+    unsafe fn run(&mut self, gl: &glow::Context, vp: [i32; 4], b: &Bloom, exposure: f32, tonemap: i32,
         draw_scene: impl FnOnce(&glow::Context, i32, i32) -> bool) {
         unsafe {
             let [x, y, w, h] = vp;
@@ -456,33 +475,43 @@ impl Post {
                 return;
             }
 
-            // Bloom: bright pass into mip 0, down the chain, then additively
-            // back up it.
             let m0 = self.mips[0];
-            self.pass(gl, self.bright, m0, &[scene.tex], |u| {
-                gl.uniform_1_i32(u("uSrc").as_ref(), 0);
-                gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / m0.w as f32, 1.0 / m0.h as f32);
-                gl.uniform_1_f32(u("uThreshold").as_ref(), b.threshold);
-                gl.uniform_1_f32(u("uKnee").as_ref(), b.knee.max(1e-4));
-            });
-            for i in 1..self.mips.len() {
-                let (src, dst) = (self.mips[i - 1], self.mips[i]);
-                self.pass(gl, self.down, dst, &[src.tex], |u| {
+            if bloom_runs(b) {
+                // Bloom: bright pass into mip 0, down the chain, then additively
+                // back up it.
+                self.pass(gl, self.bright, m0, &[scene.tex], |u| {
                     gl.uniform_1_i32(u("uSrc").as_ref(), 0);
-                    gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / dst.w as f32, 1.0 / dst.h as f32);
+                    gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / m0.w as f32, 1.0 / m0.h as f32);
+                    gl.uniform_1_f32(u("uThreshold").as_ref(), b.threshold);
+                    gl.uniform_1_f32(u("uKnee").as_ref(), b.knee.max(1e-4));
                 });
+                for i in 1..self.mips.len() {
+                    let (src, dst) = (self.mips[i - 1], self.mips[i]);
+                    self.pass(gl, self.down, dst, &[src.tex], |u| {
+                        gl.uniform_1_i32(u("uSrc").as_ref(), 0);
+                        gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / dst.w as f32, 1.0 / dst.h as f32);
+                    });
+                }
+                gl.enable(glow::BLEND);
+                gl.blend_func(glow::ONE, glow::ONE);
+                for i in (1..self.mips.len()).rev() {
+                    let (src, dst) = (self.mips[i], self.mips[i - 1]);
+                    self.pass(gl, self.up, dst, &[src.tex], |u| {
+                        gl.uniform_1_i32(u("uSrc").as_ref(), 0);
+                        gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / dst.w as f32, 1.0 / dst.h as f32);
+                        gl.uniform_1_f32(u("uRadius").as_ref(), b.radius);
+                    });
+                }
+                gl.disable(glow::BLEND);
+            } else {
+                // Nothing to add, but the composite still samples mip 0 and
+                // multiplies it by zero: make sure that is a finite black, not
+                // what an earlier saver left there.
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(m0.fbo));
+                gl.viewport(0, 0, m0.w, m0.h);
+                gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
             }
-            gl.enable(glow::BLEND);
-            gl.blend_func(glow::ONE, glow::ONE);
-            for i in (1..self.mips.len()).rev() {
-                let (src, dst) = (self.mips[i], self.mips[i - 1]);
-                self.pass(gl, self.up, dst, &[src.tex], |u| {
-                    gl.uniform_1_i32(u("uSrc").as_ref(), 0);
-                    gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / dst.w as f32, 1.0 / dst.h as f32);
-                    gl.uniform_1_f32(u("uRadius").as_ref(), b.radius);
-                });
-            }
-            gl.disable(glow::BLEND);
 
             // Composite: scene + bloom, exposure, ACES, gamma, dither.
             self.pass(gl, self.composite, out, &[scene.tex, m0.tex], |u| {
@@ -491,7 +520,7 @@ impl Post {
                 gl.uniform_2_f32(u("uTexel").as_ref(), 1.0 / w as f32, 1.0 / h as f32);
                 gl.uniform_1_f32(u("uBloomIntensity").as_ref(), b.intensity);
                 gl.uniform_1_f32(u("uExposure").as_ref(), exposure);
-                gl.uniform_1_i32(u("uTonemap").as_ref(), 2);
+                gl.uniform_1_i32(u("uTonemap").as_ref(), tonemap);
                 gl.uniform_1_i32(u("uDither").as_ref(), 1);
             });
             gl.active_texture(glow::TEXTURE0);
@@ -514,6 +543,16 @@ impl Post {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bloom_is_skipped_only_at_zero_intensity() {
+        let b = |intensity| Bloom { threshold: 1.0, knee: 0.5, intensity, radius: 1.0 };
+        assert!(!bloom_runs(&b(0.0)));
+        assert!(bloom_runs(&b(0.01)));
+        for s in SAVERS {
+            assert!(bloom_runs(&s.bloom) || s.bloom.intensity == 0.0);
+        }
+    }
 
     #[test]
     fn samples_come_down_as_the_canvas_grows() {

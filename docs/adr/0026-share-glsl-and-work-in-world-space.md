@@ -49,7 +49,7 @@ Its limits, per saver:
 |---|---|---|
 | Pure fragment shader | Plasma, Flow Field, Julia Family, Burning Ship, Moire -- **all done**; Bicycle Horizon dropped (not wanted, 2026-10-13) | extract as is (+ supersample footer for two) |
 | Shader with JS constants interpolated (`${SAMPLES}` etc.) | Boids, Aquarium, Pong, Starfield, Metaballs, ... | evaluate the template, not a regex |
-| JS orchestration: ping-pong, instancing, CPU simulation | Voronoi, Metaballs, Starfield Warp, Reaction Diffusion -- **done** (#10, `gl_saver.rs`; Reaction Diffusion holds the first ping-pong); the other ~16 | rewrite the orchestration in Rust, keep the GLSL |
+| JS orchestration: ping-pong, instancing, CPU simulation | Voronoi, Metaballs, Starfield Warp, Reaction Diffusion, Wave Tank -- **done** (#10, `gl_saver.rs`, which holds the shared ping-pong; Wave Tank is the second); the other ~16 | rewrite the orchestration in Rust, keep the GLSL |
 | Glyph atlas | Matrix Rain, ASCII Doughnut, Weather, Split Flap | Rust font rasteriser ([0029](0029-text-through-a-baked-glyph-atlas.md)) |
 
 When the port owns the shaders, move them out of JS template literals into
