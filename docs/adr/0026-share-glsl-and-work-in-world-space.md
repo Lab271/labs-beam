@@ -36,7 +36,7 @@ defined twice.
 
 ## Porting to egui
 
-**Keep**, and the prototype already relies on it: `shaders/extract.mjs`
+**Keep** (but see *Extraction retired*, below). Until #10 the prototype relied on it: `shaders/extract.mjs`
 imports `glsl-lib.js`, *evaluates* each saver's `SHADER` template (so module
 constants such as Julia Family's `WINDOW_RANGE` and the template's escapes
 come out as the browser sees them), and writes a `.frag` that
@@ -56,5 +56,14 @@ When the port owns the shaders, move them out of JS template literals into
 `.frag` files -- which also retires the backtick hazard
 ([0028](0028-verify-shaders-and-measure-on-a-real-gpu.md)).
 
-- #37 and #38 bring the first shaders Beam writes itself: outside `extract.mjs`, marked as Beam's, with a decided way to share the glsl-lib snippets.
+- #37 and #38 bring the first shaders Beam writes itself: edited in `shaders/` like every shader now (see below), marked as Beam's, with a decided way to share the glsl-lib snippets.
 - Railyard (#38) is a new own-pass saver in the `gl_saver.rs` pattern, on a shared Rust port of Truchet's lattice and union-find.
+
+## Extraction retired (2026-10, #10)
+
+With Wave Tank and Strange Attractor the owner declared the port of Electron
+savers done (#10), so `shaders/extract.mjs` was removed. The `.frag`/`.vert`
+files in `shaders/` are now Beam's own source: each keeps a first line saying
+which Electron file it was ported from (`gl_saver::assert_ported` checks it),
+and changes are made in place. A later Electron fix is ported by hand, if
+wanted. This also drops Node from the development setup.

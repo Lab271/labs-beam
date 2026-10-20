@@ -137,12 +137,9 @@ Every `BEAM_*` variable there is. The review ones are read only when
 ## Screensavers on the GPU
 
 eframe runs on its **glow** (OpenGL) backend, so the Electron savers' GLSL
-runs unchanged apart from the `#version` line. The shaders in `shaders/` are
-generated from a labs-input-viewer checkout, not hand-copied:
-
-```sh
-node shaders/extract.mjs ../labs-input-viewer
-```
+runs unchanged apart from the `#version` line. The shaders in `shaders/` were
+ported from labs-input-viewer (each file's first line says from where), and
+since #10 they are Beam's own source: edit them in place.
 
 All shaders compile a couple of seconds after start, so a saver's first
 activation never stalls the picture.

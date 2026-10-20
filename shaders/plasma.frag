@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's plasma.js by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's plasma.js; Beam's own source since #10 (2026-10).
 
 // Fragment shaders: pixel coordinate -> world space. Needs iResolution.
 vec2 worldFromFrag(vec2 fragCoord, vec2 resolution) {

@@ -15,7 +15,6 @@ cargo test                                   # ~370 tests, no GPU needed
 cargo clippy --all-targets -- -D warnings    # CI fails on any warning
 cargo run --release -- --mock=2 --hud        # two synthetic inputs, no hardware
 BEAM_SCREENSHOT=/tmp/x.png BEAM_OPEN=settings cargo run --release -- --mock=2
-node shaders/extract.mjs ../labs-input-viewer  # regenerate shaders from Electron
 ```
 
 `BEAM_SCREENSHOT` is how to look at the UI without a screen-recording

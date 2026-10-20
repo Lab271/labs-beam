@@ -1,4 +1,4 @@
-// GENERATED from post-fx.js COMPOSITE by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's post-fx.js COMPOSITE; Beam's own source since #10 (2026-10).
 #version 330 core
 uniform sampler2D uScene;
 uniform sampler2D uBloom;

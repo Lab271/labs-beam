@@ -1,4 +1,4 @@
-// GENERATED from labs-input-viewer's julia-family.js by extract.mjs -- do not edit.
+// Ported from labs-input-viewer's julia-family.js; Beam's own source since #10 (2026-10).
 
 vec3 cosinePalette(float t, vec3 phase) {
   return 0.5 + 0.5 * cos(6.28318530718 * (t + phase));

@@ -49,7 +49,7 @@ staleness rules. CORS stops mattering. Done:
 - The singleton stays (`install` / `current_reading`), as in Electron; D11
   is still open.
 - `weather.rs`: sky and instanced precipitation shaders generated from
-  `weather.js` by `extract.mjs`, through the shared post chain
+  `weather.js` (since #10 Beam's own source), through the shared post chain
   (`shader_saver::render`); 25 s easing, seeded lightning, FALLBACK.
 - The random rotation skips Weather without a reading
   (`screensaver::pick_random`); `--screensaver=weather` and the stepping keys
