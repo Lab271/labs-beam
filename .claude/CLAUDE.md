@@ -41,6 +41,8 @@ the first run after a rebuild sometimes never produces the PNG; run it again.
 - **The nokhwa Windows bindings are vendored and patched**
   (`vendor/nokhwa-bindings-windows`, see its `PATCHED.md`): stock nokhwa
   picked a 13 fps format on the Elgato cards.
+- **A fullscreen `ViewportBuilder` must not carry an inner size:** on Windows it
+  shrinks the fullscreen window and winit still reports fullscreen (#65).
 - **Settings use the Electron app's keys**, and the Electron file is imported
   on first run. New keys are camelCase and must not collide with Electron's.
 

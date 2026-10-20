@@ -245,6 +245,7 @@ impl Slot {
 }
 
 pub struct Beam {
+    window_check: crate::window_mode::WindowCheck,
     flags: Flags,
     settings: Settings,
     store: Store,
@@ -355,7 +356,7 @@ pub struct Beam {
 }
 
 impl Beam {
-    pub fn new(cc: &eframe::CreationContext<'_>, flags: Flags) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, flags: Flags, fullscreen: bool) -> Self {
         // Always dark: this runs on a video wall, and following a light system
         // theme would put white panels over the picture.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
@@ -384,6 +385,7 @@ impl Beam {
             weather_source::inject(Some(state.reading.clone()));
         }
         let mut app = Self {
+            window_check: crate::window_mode::WindowCheck::new(fullscreen),
             settings,
             store,
             settings_pane: None,
@@ -1146,6 +1148,20 @@ impl Beam {
             .send(url, s.remote_keyboard_api_key.clone(), direction);
     }
 
+    /// After leaving fullscreen, ask for the usual window size (a fullscreen
+    /// builder carries none; see window_mode, #65). Sent in order, same frame.
+    fn restore_window_size(&self, ctx: &egui::Context, was_fullscreen: bool) {
+        let size = self.flags.window.unwrap_or([1500.0, 500.0]);
+        for c in crate::window_mode::after_leaving_fullscreen(
+            self.window_check.started_fullscreen(),
+            was_fullscreen,
+            cfg!(target_os = "macos"),
+            size,
+        ) {
+            ctx.send_viewport_cmd(c);
+        }
+    }
+
     /// Freeze is instant both ways (ADR 0037); unfreezing flashes LIVE.
     fn set_frozen(&mut self, on: bool) {
         if self.frozen && !on {
@@ -1181,6 +1197,7 @@ impl Beam {
             Action::Fullscreen => {
                 let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fs));
+                self.restore_window_size(ctx, fs);
             }
             // One thing per press: close panels if any are open, and stop.
             Action::Escape => {
@@ -1195,7 +1212,9 @@ impl Beam {
                         self.saver_on_demand = false;
                         self.saver = None;
                     }
+                    let fs = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                    self.restore_window_size(ctx, fs);
                 }
             }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -1817,6 +1836,7 @@ impl eframe::App for Beam {
     /// found by `--mock-fault` with the window behind others. On the wall any
     /// window over the app (an update prompt, say) would have done the same.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.window_check.tick(ctx, Instant::now());
         self.poll_devices(ctx);
         // One clock reading for both, so they agree on who is busy.
         let now = self.now_ms();

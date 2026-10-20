@@ -40,6 +40,10 @@ builds and test runs keep the 1500x500 window. `--fullscreen` and `--windowed`
 override either default.
 
 eframe applies the window state saved by the last run over the builder,
-fullscreen included, so the app asks for fullscreen again once the window
-exists, and a fullscreen run does not persist its window state. macOS keeps
+fullscreen included, so the fullscreen builder (the `window_builder` hook,
+which runs after that and so wins) carries no size: egui-winit requests the
+builder's size after winit went fullscreen and Windows obeys, which left a
+1500x500 window on the wall while winit still reported fullscreen (#65). A
+once-only check logs the result and re-enters fullscreen if the window is not
+the monitor size. A fullscreen run does not persist its window state. macOS keeps
 its title bar, as Electron did (`hiddenInset`).
