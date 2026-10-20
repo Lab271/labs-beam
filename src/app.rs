@@ -465,7 +465,7 @@ impl Beam {
         // --artnet-url: only where nothing is written, so a test relay can
         // never be saved into the wall's settings.json.
         if let Some(url) = app.flags.artnet_url.clone() {
-            if app.store.path().is_none() {
+            if app.store.is_test_run() {
                 log_info!("[TestFlags] Art-Net on for this run, relay {url}");
                 app.settings.artnet_enabled = true;
                 app.settings.artnet_url = url;

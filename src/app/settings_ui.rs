@@ -179,11 +179,9 @@ impl Beam {
                 });
             });
             ui.separator();
-            let saved = match self.store.path() {
-                Some(p) => format!("Changes save automatically to {}", p.display()),
-                None => "Test mode: changes apply now but are not saved.".into(),
-            };
-            ui.label(egui::RichText::new(saved).small().weak());
+            let (tone, saved) = status::save_status(self.store.path(), self.store.read_error());
+            let saved = egui::RichText::new(saved).small();
+            ui.label(if tone == Tone::Warn { saved.color(tone_color(Tone::Warn)) } else { saved.weak() });
             // Updates are silent (D3); this is the one place they show.
             let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
             let update = match self.updater.as_ref().map(crate::update::Updater::status) {

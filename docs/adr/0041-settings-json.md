@@ -52,6 +52,10 @@ test mode. **Fix** the rest. Prototype (`settings.rs`), done:
 - one default set, in one place;
 - atomic write (temp file + rename); a file that does not parse is moved to
   `settings.json.corrupt-<time>`, never overwritten;
+- a file that exists but cannot be read (locked, permissions, a directory) is
+  retried 3 times, 200 ms apart; then the session runs on defaults and writes
+  nothing: no Electron import, no #39 migration. The Settings dialog says so
+  (#58);
 - imports the Electron file once on first launch: layout and unknown keys
   carry over; **input names, enabled flags and the default input do not**,
   because Electron keys them by Chromium's salted deviceId hash and stores
