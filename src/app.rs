@@ -38,6 +38,7 @@ use crate::filelog::{log_error, log_info, log_warn};
 
 const DROPDOWN_IDLE: Duration = Duration::from_secs(30);
 const EDGE_PX: f32 = 6.0;
+/// Times the overlay scale (ADR 0054); `EDGE_PX` stays a wall constant.
 const CLOSE_MARGIN: f32 = 48.0;
 const TOAST_FOR: Duration = Duration::from_secs(2);
 /// The cursor hides this long after the pointer last moved (ADR 0038).
@@ -46,7 +47,6 @@ const CURSOR_IDLE: Duration = Duration::from_secs(3);
 const LIVE_FOR: Duration = Duration::from_secs(1);
 const FROZEN_RED: Color32 = Color32::from_rgb(200, 30, 30);
 const LIVE_GREEN: Color32 = Color32::from_rgb(20, 150, 60);
-const TILE: Vec2 = vec2(128.0, 72.0);
 const DEVICE_POLL: Duration = Duration::from_secs(10);
 /// Video is almost always drawn smaller than it arrives (a 3840x2160 card on a
 /// ~2133x1200 half of the wall is 1.8x down), and plain bilinear filtering
@@ -299,6 +299,12 @@ pub struct Beam {
     last_pointer_move: Instant,
     dropdown_open: bool,
     dropdown_bottom: f32,
+    /// The overlay scale in force (ADR 0054); 1.0 until the first frame.
+    ui_scale: f32,
+    /// The context's dark style as eframe made it: always the one scaled from.
+    base_style: Arc<egui::Style>,
+    /// The (scale, pixels-per-point) `base_style` was last scaled for.
+    applied_style: Option<(f32, f32)>,
     legend_open: bool,
     legend_top: f32,
     last_activity: Instant,
@@ -360,6 +366,11 @@ impl Beam {
         // Always dark: this runs on a video wall, and following a light system
         // theme would put white panels over the picture.
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        // Ctrl/Cmd +/- would zoom the whole wall, not just the overlays (ADR 0054).
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        // A reset, not the scaling mechanism: egui saves its zoom factor with
+        // its memory, and with Ctrl+0 off a zoom saved earlier could never be undone.
+        cc.egui_ctx.set_zoom_factor(1.0);
         // eframe restores the remembered window over the builder's size, so
         // --window is applied once the window exists (unless --fullscreen
         // overrides it; main.rs then asks for fullscreen instead).
@@ -414,6 +425,9 @@ impl Beam {
             last_pointer_move: Instant::now(),
             dropdown_open: false,
             dropdown_bottom: 0.0,
+            ui_scale: 1.0,
+            base_style: cc.egui_ctx.style_of(egui::Theme::Dark),
+            applied_style: None,
             legend_open: false,
             legend_top: f32::MAX,
             last_activity: Instant::now(),
@@ -1236,7 +1250,7 @@ impl Beam {
             saver.paint(&painter, rect, t, dt);
             if t < 4.0 {
                 badge(&painter, rect.left_bottom() + vec2(16.0, -16.0), Align2::LEFT_BOTTOM, BADGE_BG,
-                    &format!("{}  ·  seed {}", saver.name(), saver.seed));
+                    &format!("{}  ·  seed {}", saver.name(), saver.seed), 1.0);
             }
             return;
         }
@@ -1276,9 +1290,9 @@ impl Beam {
         }
 
         if self.frozen {
-            badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, FROZEN_RED, "FROZEN");
+            badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, FROZEN_RED, "FROZEN", 1.0);
         } else if self.live_until.is_some_and(|t| now < t) {
-            badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, LIVE_GREEN, "LIVE");
+            badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, LIVE_GREEN, "LIVE", 1.0);
         } else {
             self.live_until = None;
         }
@@ -1378,6 +1392,18 @@ impl Beam {
         }
     }
 
+    /// ADR 0054: the overlays' size, from the flag, settings.json or the
+    /// screen. The style is rebuilt from the captured base only when the scale
+    /// or pixels-per-point changes; the wall is never drawn from it.
+    fn apply_ui_scale(&mut self, ctx: &egui::Context, screen: Vec2) {
+        let (s, source) = crate::ui_scale::effective(self.flags.ui_scale, self.settings.ui_scale(), screen);
+        let ppp = ctx.pixels_per_point();
+        if crate::ui_scale::apply_style(ctx, &self.base_style, &mut self.applied_style, s, ppp) {
+            log_info!("[UI] overlay scale {s} ({source}, screen {}x{} pt, ppp {ppp})", screen.x, screen.y);
+        }
+        self.ui_scale = s;
+    }
+
     fn paint_toast(&mut self, ctx: &egui::Context, rect: Rect, now: Instant) {
         let Some((text, at)) = &self.toast else { return };
         if now.duration_since(*at) > TOAST_FOR || self.dropdown_open {
@@ -1385,7 +1411,8 @@ impl Beam {
             return;
         }
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("toast")));
-        badge(&painter, rect.center_bottom() - vec2(0.0, 80.0), Align2::CENTER_BOTTOM, BADGE_BG, text);
+        let s = self.ui_scale;
+        badge(&painter, rect.center_bottom() - vec2(0.0, 80.0 * s), Align2::CENTER_BOTTOM, BADGE_BG, text, s);
     }
 
     fn dropdown(&mut self, ctx: &egui::Context, rect: Rect) {
@@ -1404,14 +1431,16 @@ impl Beam {
             Control::App => "Beam's own level: there is no OS volume to set here",
         };
         let mut unmute_to = self.unmute_to;
+        let s = self.ui_scale;
+        let ppp = ctx.pixels_per_point();
 
         let resp = egui::Area::new(egui::Id::new("wall-pickers"))
             .fixed_pos(rect.left_top())
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_width(rect.width());
-                panel_frame().show(ui, |ui| {
-                    ui.set_width(rect.width() - 32.0);
+                panel_frame(s).show(ui, |ui| {
+                    ui.set_width(rect.width() - 32.0 * s);
                     ui.vertical_centered(|ui| {
                         ui.horizontal(|ui| {
                             ui.selectable_value(&mut layout, Layout::Dual, "Dual  D");
@@ -1426,12 +1455,12 @@ impl Beam {
                                 ui.weak("· --no-signal");
                             }
                             ui.separator();
-                            volume_row(ui, "Output volume", "Output", output_hint, &mut output, &mut unmute_to[2]);
+                            volume_row(ui, "Output volume", "Output", output_hint, &mut output, &mut unmute_to[2], s);
                             ui.separator();
                             open_settings = ui.button("Settings").clicked();
                         });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(8.0 * s);
                     ui.columns(pickers.len(), |cols| {
                         for (col, (title, side)) in cols.iter_mut().zip(&pickers) {
                             let current = match side {
@@ -1440,13 +1469,14 @@ impl Beam {
                             };
                             col.label(egui::RichText::new(*title).small().weak());
                             col.label(egui::RichText::new(self.label_of(current)).strong());
+                            let tile_sz = crate::ui_scale::tile_size(s, col.available_width(), enabled.len(), col.spacing().item_spacing.x, rect.height());
                             egui::ScrollArea::horizontal().id_salt(title).show(col, |ui| {
                                 ui.horizontal(|ui| {
                                     for (idx, d) in enabled.iter().enumerate() {
                                         let selected = current == Some(&d.id);
                                         let chip = chips.then(|| shortcuts::input_key_for(idx)).flatten();
                                         let label = self.label_of(Some(&d.id));
-                                        if tile(ui, &label, self.stills.get(&d.id), selected, chip).clicked() {
+                                        if tile(ui, &label, self.stills.get(&d.id), selected, chip, tile_sz, s, ppp).clicked() {
                                             clicked = Some((d.id.clone(), *side));
                                         }
                                     }
@@ -1466,9 +1496,9 @@ impl Beam {
                                 Side::Both => "Volume, both halves",
                                 Side::Left => "Volume",
                             };
-                            col.add_space(4.0);
+                            col.add_space(4.0 * s);
                             let mut v = volumes[i];
-                            if volume_row(col, name, "Volume", "", &mut v, &mut unmute_to[i]) {
+                            if volume_row(col, name, "Volume", "", &mut v, &mut unmute_to[i], s) {
                                 match side {
                                     Side::Both => volumes = [v, v],
                                     _ => volumes[i] = v,
@@ -1500,13 +1530,14 @@ impl Beam {
     }
 
     fn legend(&mut self, ctx: &egui::Context, rect: Rect) {
+        let s = self.ui_scale;
         let resp = egui::Area::new(egui::Id::new("legend"))
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -8.0))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -8.0 * s))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                panel_frame().show(ui, |ui| {
-                    ui.set_max_width((rect.width() - 48.0).min(900.0));
-                    egui::Grid::new("legend-grid").num_columns(4).spacing([16.0, 6.0]).show(ui, |ui| {
+                panel_frame(s).show(ui, |ui| {
+                    ui.set_max_width((rect.width() - 48.0 * s).min(900.0 * s));
+                    egui::Grid::new("legend-grid").num_columns(4).spacing([16.0 * s, 6.0 * s]).show(ui, |ui| {
                         for (i, s) in shortcuts::SHORTCUTS.iter().enumerate() {
                             ui.label(egui::RichText::new(s.chips).monospace().strong());
                             ui.label(s.label);
@@ -1713,12 +1744,12 @@ fn check_health(
     None
 }
 
-fn panel_frame() -> egui::Frame {
+fn panel_frame(s: f32) -> egui::Frame {
     egui::Frame::NONE
         .fill(Color32::from_rgba_unmultiplied(16, 16, 20, 235))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(16)
-        .outer_margin(8)
+        .corner_radius(CornerRadius::same((12.0 * s).round() as u8))
+        .inner_margin(16.0 * s)
+        .outer_margin(8.0 * s)
 }
 
 /// The `--hud` text: always two lines, so it fits a half of a 1500 pt window.
@@ -1745,18 +1776,22 @@ fn hud_line(painter: &egui::Painter, at: egui::Pos2, text: &str, max_width: f32)
 
 const BADGE_BG: Color32 = Color32::from_black_alpha(190);
 
-fn badge(painter: &egui::Painter, at: egui::Pos2, align: Align2, fill: Color32, text: &str) {
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(22.0), Color32::WHITE);
-    let r = align.anchor_size(at, galley.size()).expand2(vec2(16.0, 8.0));
-    painter.rect_filled(r, 8.0, fill);
-    painter.galley(r.min + vec2(16.0, 8.0), galley, Color32::WHITE);
+/// `s` is 1.0 for the wall's own badges (FROZEN, LIVE, the saver's name) and
+/// the overlay scale for the input toast (ADR 0054).
+fn badge(painter: &egui::Painter, at: egui::Pos2, align: Align2, fill: Color32, text: &str, s: f32) {
+    // 22 at s = 1, and never under the 12 px floor (ADR 0039).
+    let font = crate::ui_scale::font(22.0, s, painter.ctx().pixels_per_point());
+    let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    let r = align.anchor_size(at, galley.size()).expand2(vec2(16.0, 8.0) * s);
+    painter.rect_filled(r, 8.0 * s, fill);
+    painter.galley(r.min + vec2(16.0, 8.0) * s, galley, Color32::WHITE);
 }
 
 /// A speaker button, a label and a 0-100% slider over a 0..1 volume, as
 /// Electron's `.picker-volume` / `.capsule-volume`. The button mutes (volume
 /// 0, there is no separate mute state) and restores what was there before.
 /// True if the volume changed.
-fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &mut f32, unmute_to: &mut f32) -> bool {
+fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &mut f32, unmute_to: &mut f32, s: f32) -> bool {
     let before = *volume;
     ui.horizontal(|ui| {
         let muted = *volume <= 0.0;
@@ -1767,7 +1802,7 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &m
             v if v < 2.0 / 3.0 => "\u{1F509}",
             _ => "\u{1F50A}",
         };
-        let button = ui.add(egui::Button::new(icon).frame(false))
+        let button = ui.add(egui::Button::new(icon).frame(false).min_size(Vec2::splat(ui.spacing().interact_size.y)))
             .on_hover_text(if muted { "Unmute" } else { "Mute" });
         if button.clicked() {
             if muted {
@@ -1782,7 +1817,7 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &m
             label.on_hover_text(hint);
         }
         let mut pct = (*volume * 100.0).round();
-        ui.spacing_mut().slider_width = 140.0;
+        ui.spacing_mut().slider_width = 140.0 * s;
         let slider = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).fixed_decimals(0).suffix("%"));
         slider.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, a11y));
         if slider.changed() {
@@ -1792,37 +1827,39 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &m
     *volume != before
 }
 
-/// One input tile: a fixed 128x72 still with the name under it, never the
-/// strip width (a first pass at `width: 100%` in the Electron app measured
-/// 292x164).
-fn tile(ui: &mut egui::Ui, label: &str, still: Option<&VideoTexture>, selected: bool, chip: Option<&str>) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(TILE.x, TILE.y + 22.0), Sense::click());
-    let img = Rect::from_min_size(rect.min, TILE);
+/// One input tile: a still of `size` (`ui_scale::tile_size`: 128x72 times the
+/// overlay scale, more when the half has room, never the whole strip -- a
+/// first pass at `width: 100%` in the Electron app measured 292x164) with the
+/// name under it.
+#[allow(clippy::too_many_arguments)]
+fn tile(ui: &mut egui::Ui, label: &str, still: Option<&VideoTexture>, selected: bool, chip: Option<&str>, size: Vec2, s: f32, ppp: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size.x, size.y + 22.0 * s), Sense::click());
+    let img = Rect::from_min_size(rect.min, size);
     let p = ui.painter();
     match still {
         Some(t) => {
             p.image(t.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         None => {
-            p.rect_filled(img, 6.0, Color32::from_gray(30));
-            p.text(img.center(), Align2::CENTER_CENTER, "no preview", FontId::proportional(12.0), Color32::from_gray(110));
+            p.rect_filled(img, 6.0 * s, Color32::from_gray(30));
+            p.text(img.center(), Align2::CENTER_CENTER, "no preview", crate::ui_scale::font(12.0, s, ppp), Color32::from_gray(110));
         }
     }
     let stroke = if selected {
-        Stroke::new(3.0, Color32::from_rgb(90, 160, 255))
+        Stroke::new(3.0 * s, Color32::from_rgb(90, 160, 255))
     } else if resp.hovered() {
-        Stroke::new(2.0, Color32::from_gray(160))
+        Stroke::new(2.0 * s, Color32::from_gray(160))
     } else {
-        Stroke::new(1.0, Color32::from_gray(60))
+        Stroke::new(1.0 * s, Color32::from_gray(60))
     };
-    p.rect_stroke(img, 6.0, stroke, StrokeKind::Inside);
-    let name_pos = pos2(img.left(), img.bottom() + 4.0);
-    let name = p.layout(label.to_owned(), FontId::proportional(12.0), Color32::from_gray(220), TILE.x - 20.0);
+    p.rect_stroke(img, 6.0 * s, stroke, StrokeKind::Inside);
+    let name_pos = pos2(img.left(), img.bottom() + 4.0 * s);
+    let name = p.layout(label.to_owned(), crate::ui_scale::font(12.0, s, ppp), Color32::from_gray(220), size.x - 20.0 * s);
     p.galley(name_pos, name, Color32::from_gray(220));
     if let Some(k) = chip {
-        let c = Rect::from_min_size(pos2(img.right() - 18.0, img.bottom() + 3.0), vec2(18.0, 16.0));
-        p.rect_filled(c, 4.0, Color32::from_gray(70));
-        p.text(c.center(), Align2::CENTER_CENTER, k, FontId::monospace(12.0), Color32::WHITE);
+        let c = Rect::from_min_size(pos2(img.right() - 18.0 * s, img.bottom() + 3.0 * s), vec2(18.0, 16.0) * s);
+        p.rect_filled(c, 4.0 * s, Color32::from_gray(70));
+        p.text(c.center(), Align2::CENTER_CENTER, k, FontId::monospace(crate::ui_scale::text_pt(12.0, s, ppp)), Color32::WHITE);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1881,11 +1918,12 @@ impl eframe::App for Beam {
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
 
+        let rect = ui.max_rect();
+        self.apply_ui_scale(&ctx, rect.size());
         self.handle_keys(&ctx);
         self.update_frames(&ctx, frame);
         self.warm_savers(&ctx, frame, now);
 
-        let rect = ui.max_rect();
         self.step_transitions(dt);
         self.paint_wall(ui, rect, now, dt);
 
@@ -1899,12 +1937,12 @@ impl eframe::App for Beam {
         if let Some(p) = pointer.filter(|_| self.settings_pane.is_none()) {
             if p.y <= rect.top() + EDGE_PX {
                 self.dropdown_open = true;
-            } else if self.dropdown_open && p.y > self.dropdown_bottom + CLOSE_MARGIN {
+            } else if self.dropdown_open && p.y > self.dropdown_bottom + CLOSE_MARGIN * self.ui_scale {
                 self.dropdown_open = false;
             }
             if p.y >= rect.bottom() - EDGE_PX {
                 self.legend_open = true;
-            } else if self.legend_open && p.y < self.legend_top - CLOSE_MARGIN {
+            } else if self.legend_open && p.y < self.legend_top - CLOSE_MARGIN * self.ui_scale {
                 self.legend_open = false;
             }
         }

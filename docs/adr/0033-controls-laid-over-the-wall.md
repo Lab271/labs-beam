@@ -44,7 +44,8 @@ scaling on the wall" (PR #334).
 **Keep.** Prototype: open at the top edge, close below the area + 48 px, Esc,
 30 s idle, toast suppressed, Settings button closes them. Per-half
 volume and output volume are done ([0010](0010-volume-belongs-to-a-side.md)).
-Missing: an explicit touch tap-to-toggle, a keyboard open (Enter; Space is
-Freeze), and the scaling question --
-which egui makes cheap to answer (`pixels_per_point`, or a scale factor on
-the area alone).
+Missing: an explicit touch tap-to-toggle and a keyboard open (Enter; Space is
+Freeze). The scaling question is answered
+([0054](0054-scale-the-overlays-not-the-wall.md)): a scaled `Style` for the
+overlays only, auto from the screen (1.75 on the wall), `beamUiScale` and
+`--ui-scale` to override; the close margin scales with it.

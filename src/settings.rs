@@ -152,6 +152,13 @@ pub struct Settings {
     /// else found in the file is written back as it was (ADR 0041).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_volume: Option<Value>,
+    /// The overlay UI's size (ADR 0054): `"auto"` or a number, 0.5-3.
+    /// `beamUiScale`, not a bare `uiScale`, for the reason `beamDeveloperMode`
+    /// is: Electron has no such key and a future one must not collide. Kept as
+    /// JSON: anything else reads as auto and is written back as found
+    /// (ADR 0041). Never written until the user picks a size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_ui_scale: Option<Value>,
     pub left_device_id: Option<String>,
     pub right_device_id: Option<String>,
     /// The input both halves start on. None: the first enabled one.
@@ -191,6 +198,7 @@ impl Default for Settings {
             left_volume: 1.0,
             right_volume: 1.0,
             system_volume: None,
+            beam_ui_scale: None,
             left_device_id: None,
             right_device_id: None,
             default_input_id: None,
@@ -201,6 +209,10 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn ui_scale(&self) -> crate::ui_scale::UiScale {
+        crate::ui_scale::from_setting(self.beam_ui_scale.as_ref())
+    }
+
     pub fn layout(&self) -> Layout {
         self.layout_mode.unwrap_or_default()
     }
@@ -590,6 +602,24 @@ mod tests {
             let back = serde_json::to_value(&s).unwrap();
             assert_eq!(back["systemVolume"], x);
         }
+    }
+
+    #[test]
+    fn ui_scale_absent_is_auto_and_not_written() {
+        let s = parse("{}").unwrap();
+        assert_eq!(s.ui_scale(), crate::ui_scale::UiScale::Auto);
+        assert!(serde_json::to_value(&s).unwrap().get("beamUiScale").is_none());
+        assert!(serde_json::to_value(Settings::default()).unwrap().get("beamUiScale").is_none());
+    }
+
+    #[test]
+    fn an_unknown_ui_scale_is_written_back_verbatim() {
+        for x in [serde_json::json!("huge"), serde_json::json!(true), serde_json::json!(1.5), serde_json::json!("1.5"), serde_json::json!(9)] {
+            let s = parse(&serde_json::json!({ "beamUiScale": x }).to_string()).unwrap();
+            assert_eq!(serde_json::to_value(&s).unwrap()["beamUiScale"], x);
+        }
+        let s = parse(r#"{"beamUiScale": true}"#).unwrap();
+        assert_eq!(s.ui_scale(), crate::ui_scale::UiScale::Auto);
     }
 
     #[test]

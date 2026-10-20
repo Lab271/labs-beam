@@ -82,9 +82,9 @@ fn tone_color(tone: Tone) -> Color32 {
 }
 
 /// A status dot, sized to sit on a text line.
-fn dot(ui: &mut egui::Ui, tone: Tone) {
-    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-    ui.painter().circle_filled(r.center(), 4.0, tone_color(tone));
+fn dot(ui: &mut egui::Ui, tone: Tone, s: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0) * s, Sense::hover());
+    ui.painter().circle_filled(r.center(), 4.0 * s, tone_color(tone));
 }
 
 impl Beam {
@@ -123,9 +123,10 @@ impl Beam {
             .map(|d| (self.settings.is_enabled(&d.id), self.input_state(&d.id)))
             .collect();
         let mut close = false;
+        let s = self.ui_scale;
 
         let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
-            ui.set_width(820.0_f32.min(wall.width() - 64.0));
+            ui.set_width((820.0 * s).min(wall.width() - 64.0 * s));
             ui.horizontal(|ui| {
                 ui.heading("Settings");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -138,32 +139,32 @@ impl Beam {
             // say -- takes the whole window instead.
             // Fits a laptop-sized window as well as the wall: header and
             // footer take about 110pt between them.
-            let body_height = BODY_HEIGHT.min(wall.height() - 140.0).max(200.0);
+            let body_height = (BODY_HEIGHT * s).min(wall.height() - 140.0 * s).max(200.0);
             let body = vec2(ui.available_width(), body_height);
             ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                ui.allocate_ui_with_layout(vec2(NAV_WIDTH, body_height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(NAV_WIDTH);
+                ui.allocate_ui_with_layout(vec2(NAV_WIDTH * s, body_height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(NAV_WIDTH * s);
                     let (inputs_text, inputs_tone) = status::inputs_nav(&states);
-                    nav_item(ui, &mut pane, Pane::Inputs, "Inputs", &inputs_text, inputs_tone);
+                    nav_item(ui, &mut pane, Pane::Inputs, "Inputs", &inputs_text, inputs_tone, s);
                     let layout_text = match self.settings.layout() {
                         Layout::Dual => "Dual",
                         Layout::Single => "Single",
                     };
-                    nav_item(ui, &mut pane, Pane::Layout, "Layout", layout_text, Tone::Off);
+                    nav_item(ui, &mut pane, Pane::Layout, "Layout", layout_text, Tone::Off, s);
                     let (rk_text, rk_tone, _) = self.remote_status();
-                    nav_item(ui, &mut pane, Pane::RemoteKeyboard, "Remote keyboard", rk_text, rk_tone);
+                    nav_item(ui, &mut pane, Pane::RemoteKeyboard, "Remote keyboard", rk_text, rk_tone, s);
                     let on = screensaver::NAMES.iter().filter(|n| self.settings.saver_enabled(n)).count();
                     let savers_text = format!("{on} of {}", screensaver::NAMES.len());
                     nav_item(ui, &mut pane, Pane::Screensavers, "Screensavers", &savers_text,
-                        if on == 0 { Tone::Warn } else { Tone::Off });
+                        if on == 0 { Tone::Warn } else { Tone::Off }, s);
                     if developer {
                         let (an_text, an_tone, _) = self.artnet_status();
-                        nav_item(ui, &mut pane, Pane::Artnet, developer::Feature::ArtNet.label(), an_text, an_tone);
+                        nav_item(ui, &mut pane, Pane::Artnet, developer::Feature::ArtNet.label(), an_text, an_tone, s);
                     }
                     nav_item(ui, &mut pane, Pane::Developer, "Developer", if developer { "On" } else { "Off" },
-                        if developer { Tone::Warn } else { Tone::Off });
+                        if developer { Tone::Warn } else { Tone::Off }, s);
                 });
-                let (line, _) = ui.allocate_exact_size(vec2(17.0, body_height), Sense::hover());
+                let (line, _) = ui.allocate_exact_size(vec2(17.0 * s, body_height), Sense::hover());
                 ui.painter().vline(line.center().x, line.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
                 let width = ui.available_width();
                 ui.allocate_ui_with_layout(vec2(width, body_height), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -197,11 +198,12 @@ impl Beam {
     }
 
     fn inputs_pane(&mut self, ui: &mut egui::Ui, states: &[(bool, InputState)]) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Inputs").strong());
         ui.label(egui::RichText::new(
             "Name an input to show that name instead of the device's. Disabled inputs are \
              left out of the pickers and the number keys.").small().weak());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
 
         if self.devices.is_empty() {
             ui.weak("No capture devices found.");
@@ -217,12 +219,12 @@ impl Beam {
             }
             ui.weak("or the one marked below");
         });
-        ui.add_space(4.0);
+        ui.add_space(4.0 * s);
 
         let devices = self.devices.clone();
         let mut enabled_index = 0;
         egui::ScrollArea::vertical().max_height(ui.available_height()).show(ui, |ui| {
-            egui::Grid::new("settings-inputs").num_columns(6).spacing([12.0, 10.0]).show(ui, |ui| {
+            egui::Grid::new("settings-inputs").num_columns(6).spacing([12.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.weak("Key");
                 ui.weak("");
                 ui.weak("Name");
@@ -238,22 +240,22 @@ impl Beam {
                     }
                     ui.label(egui::RichText::new(key).monospace().strong());
 
-                    let (r, _) = ui.allocate_exact_size(STILL, Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(STILL * s, Sense::hover());
                     match self.stills.get(&d.id) {
                         Some(t) => {
                             ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                         }
                         None => {
-                            ui.painter().rect_filled(r, 4.0, Color32::from_gray(30));
+                            ui.painter().rect_filled(r, 4.0 * s, Color32::from_gray(30));
                         }
                     }
 
                     ui.vertical(|ui| {
                         // A grid column shrinks to its content's minimum,
                         // which for a text field is a few characters.
-                        ui.set_min_width(NAME_WIDTH);
+                        ui.set_min_width(NAME_WIDTH * s);
                         let mut name = self.settings.inputs.get(&d.id).and_then(|i| i.name.clone()).unwrap_or_default();
-                        let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(&d.label).desired_width(NAME_WIDTH));
+                        let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(&d.label).desired_width(NAME_WIDTH * s));
                         if edit.changed() {
                             self.settings.input_mut(&d.id).name = (!name.is_empty()).then_some(name);
                         }
@@ -270,7 +272,7 @@ impl Beam {
                         }
                         let (tone, line) = status::input_status(*enabled, state);
                         ui.horizontal(|ui| {
-                            dot(ui, tone);
+                            dot(ui, tone, s);
                             let what = if self.settings.name_of(&d.id).is_some() {
                                 format!("{} · {line}", d.label)
                             } else {
@@ -302,22 +304,23 @@ impl Beam {
     /// set and a Remove button. Never removed by themselves -- an absent
     /// device may just be unplugged (ADR 0014).
     fn orphaned_references(&mut self, ui: &mut egui::Ui) {
+        let s = self.ui_scale;
         let present: Vec<&str> = self.devices.iter().map(|d| d.id.as_str()).collect();
         let orphans = reference::orphans(self.settings.no_signal_references.as_ref(), &present);
         let Some(banner) = status::orphan_banner_text(&orphans) else { return };
-        ui.add_space(12.0);
+        ui.add_space(12.0 * s);
         ui.separator();
         ui.horizontal(|ui| {
-            dot(ui, Tone::Warn);
+            dot(ui, Tone::Warn, s);
             ui.label(egui::RichText::new("References for devices that are not connected").strong());
         });
         ui.label(egui::RichText::new(banner).small().weak());
-        ui.add_space(4.0);
+        ui.add_space(4.0 * s);
         let mut remove = None;
-        egui::Grid::new("settings-orphans").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+        egui::Grid::new("settings-orphans").num_columns(3).spacing([12.0 * s, 6.0 * s]).show(ui, |ui| {
             for o in &orphans {
                 ui.vertical(|ui| {
-                    ui.set_min_width(NAME_WIDTH);
+                    ui.set_min_width(NAME_WIDTH * s);
                     let id = short_id(&o.device);
                     match self.settings.name_of(&o.device) {
                         Some(name) => {
@@ -377,11 +380,12 @@ impl Beam {
     }
 
     fn screensavers_pane(&mut self, ui: &mut egui::Ui) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Screensavers").strong());
         ui.label(egui::RichText::new(
             "After five minutes without a signal the wall rotates through the ticked savers, a new one \
              every ten minutes. With none ticked, the split-flap board stays up.").weak());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         ui.horizontal(|ui| {
             if ui.button("All").clicked() {
                 self.settings.disabled_screensavers.clear();
@@ -390,7 +394,7 @@ impl Beam {
                 self.settings.disabled_screensavers = screensaver::NAMES.iter().map(|n| (*n).to_owned()).collect();
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         let running = self.saver.as_ref().map(Screensaver::name);
         egui::ScrollArea::vertical().show(ui, |ui| {
             for name in screensaver::NAMES {
@@ -414,23 +418,24 @@ impl Beam {
     }
 
     fn remote_keyboard_pane(&mut self, ui: &mut egui::Ui) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Remote keyboard").strong());
         ui.label(egui::RichText::new(
             "Turns Left/PgUp and Right/PgDn on this machine into PageUp and PageDown on the presenter's \
              laptop, through the ESP32 keyboard plugged into it.").weak());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         ui.checkbox(&mut self.settings.remote_keyboard_enabled, "Send presentation keys to the remote keyboard");
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         ui.add_enabled_ui(self.settings.remote_keyboard_enabled, |ui| {
-            egui::Grid::new("settings-remote").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+            egui::Grid::new("settings-remote").num_columns(2).spacing([16.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.label("Hostname");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.remote_keyboard_host)
-                    .hint_text("space_keyboard").desired_width(280.0));
+                    .hint_text("space_keyboard").desired_width(280.0 * s));
                 ui.end_row();
                 ui.label("API key");
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.settings.remote_keyboard_api_key)
-                        .password(!self.show_api_key).desired_width(280.0));
+                        .password(!self.show_api_key).desired_width(280.0 * s));
                     if ui.button(if self.show_api_key { "Hide" } else { "Show" }).clicked() {
                         self.show_api_key = !self.show_api_key;
                     }
@@ -441,9 +446,9 @@ impl Beam {
         });
         let (_, tone, line) = self.remote_status();
         if !line.is_empty() {
-            ui.add_space(8.0);
+            ui.add_space(8.0 * s);
             ui.horizontal(|ui| {
-                dot(ui, tone);
+                dot(ui, tone, s);
                 ui.label(line);
             });
         }
@@ -460,11 +465,12 @@ impl Beam {
     }
 
     fn developer_pane(&mut self, ui: &mut egui::Ui) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Developer").strong());
         ui.label(egui::RichText::new(
             "Features still being proven on the wall stay hidden, and do nothing even if their \
              settings are present, until this is on.").weak());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         let mut on = self.settings.developer_mode();
         if ui.checkbox(&mut on, "Developer mode").changed() {
             self.settings.beam_developer_mode = Some(on);
@@ -472,29 +478,30 @@ impl Beam {
         if self.flags.developer {
             ui.label(egui::RichText::new("On for this run (--developer).").small().weak());
         }
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         let unlocks: Vec<&str> = developer::GATED.iter().map(|f| f.label()).collect();
         ui.label(egui::RichText::new(format!("Unlocks: {}", unlocks.join(", "))).small().weak());
     }
 
     fn artnet_pane(&mut self, ui: &mut egui::Ui) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Art-Net lighting").strong());
         ui.label(egui::RichText::new(
             "Drive the room lighting from the active screensaver. Nothing is sent until this is enabled \
              and a URL is given \u{2014} there is no default relay.").weak());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         ui.checkbox(&mut self.settings.artnet_enabled, "Enable Art-Net");
         if !self.settings.artnet_enabled {
             return;
         }
         let shared = self.artnet.as_ref().map(crate::artnet::worker::Worker::shared);
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
         egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, true]).show(ui, |ui| {
             let mut editing_url = false;
-            egui::Grid::new("settings-artnet").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+            egui::Grid::new("settings-artnet").num_columns(2).spacing([16.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.label("Relay URL");
                 let url = ui.add(egui::TextEdit::singleline(&mut self.settings.artnet_url)
-                    .hint_text("https://spacelights.lab271.io").desired_width(320.0));
+                    .hint_text("https://spacelights.lab271.io").desired_width(320.0 * s));
                 editing_url = url.has_focus();
                 if url.lost_focus() {
                     self.settings.artnet_url = self.settings.artnet_url.trim().to_owned();
@@ -504,7 +511,7 @@ impl Beam {
                 ui.label("");
                 let (_, tone, line) = self.artnet_status();
                 ui.horizontal(|ui| {
-                    dot(ui, tone);
+                    dot(ui, tone, s);
                     ui.label(line);
                 });
                 ui.end_row();
@@ -512,7 +519,7 @@ impl Beam {
                 ui.label("Target");
                 let options = artnet_target_options(&self.settings.artnet_target);
                 let shown = options.iter().find(|(v, _)| *v == self.settings.artnet_target).map_or("", |(_, l)| l.as_str()).to_owned();
-                egui::ComboBox::from_id_salt("artnet-target").width(320.0).selected_text(shown).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("artnet-target").width(320.0 * s).selected_text(shown).show_ui(ui, |ui| {
                     for (value, label) in &options {
                         ui.selectable_value(&mut self.settings.artnet_target, value.clone(), label);
                     }
@@ -521,7 +528,7 @@ impl Beam {
 
                 ui.label("Release scene");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.artnet_release_scene)
-                    .hint_text("Leave empty to keep the last colour").desired_width(320.0));
+                    .hint_text("Leave empty to keep the last colour").desired_width(320.0 * s));
                 ui.end_row();
 
                 ui.label("Max brightness");
@@ -536,8 +543,8 @@ impl Beam {
                 }
             });
 
-            if let Some(s) = shared.as_ref().map(|s| &s.status) {
-                last_send(ui, s);
+            if let Some(s_status) = shared.as_ref().map(|x| &x.status) {
+                last_send(ui, s_status, s);
             }
 
             // Scene names come from the relay once per URL, when the field
@@ -550,7 +557,7 @@ impl Beam {
                 self.artnet_catalogue_for = Some(url);
             }
 
-            ui.add_space(12.0);
+            ui.add_space(12.0 * s);
             let map = &self.settings.artnet_scene_by_saver;
             let customised = screensaver::NAMES.iter().filter(|n| map.contains_key(**n)).count();
             ui.horizontal(|ui| {
@@ -561,11 +568,11 @@ impl Beam {
                 "Each screensaver can drive the lights from its own picture (the default), hold a fixed scene, run an \
                  effect, or leave the room alone. When the signal comes back the room returns to however it was before \
                  the screensaver started.").small().weak());
-            ui.add_space(4.0);
+            ui.add_space(4.0 * s);
             let configured: Vec<String> = map.values().filter_map(|v| v.as_str())
                 .filter(|v| v.starts_with("scene:") || v.starts_with("effect:")).map(str::to_owned).collect();
             let catalogue = shared.as_ref().and_then(|s| s.catalogue.as_ref());
-            egui::Grid::new("settings-artnet-savers").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            egui::Grid::new("settings-artnet-savers").num_columns(2).spacing([16.0 * s, 6.0 * s]).show(ui, |ui| {
                 for saver in screensaver::NAMES {
                     let current = saver_select_value(saver, &self.settings.artnet_scene_by_saver);
                     let custom = self.settings.artnet_scene_by_saver.contains_key(*saver);
@@ -573,7 +580,7 @@ impl Beam {
                     let options = artnet_saver_options(&current, &configured, catalogue);
                     let shown = options.iter().find(|(v, _)| *v == current).map_or(current.clone(), |(_, l)| l.clone());
                     let mut picked = current.clone();
-                    egui::ComboBox::from_id_salt(("artnet-saver", *saver)).width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt(("artnet-saver", *saver)).width(260.0 * s).selected_text(shown).show_ui(ui, |ui| {
                         for (value, label) in &options {
                             ui.selectable_value(&mut picked, value.clone(), label);
                         }
@@ -588,10 +595,13 @@ impl Beam {
     }
 
     fn layout_pane(&mut self, ui: &mut egui::Ui, wall: Rect) {
+        let s = self.ui_scale;
         ui.label(egui::RichText::new("Layout").strong());
-        ui.add_space(6.0);
+        ui.add_space(6.0 * s);
+        // Scrolls: at a large Control size the pane outgrows a small window.
+        egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, true]).show(ui, |ui| {
 
-        egui::Grid::new("settings-layout").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+        egui::Grid::new("settings-layout").num_columns(2).spacing([16.0 * s, 10.0 * s]).show(ui, |ui| {
             ui.label("View");
             ui.horizontal(|ui| {
                 let mut layout = self.settings.layout();
@@ -632,18 +642,62 @@ impl Beam {
                 }
             });
             ui.end_row();
+
+            ui.label("Control size");
+            self.control_size_combo(ui, wall.size());
+            ui.end_row();
         });
 
-        ui.add_space(12.0);
+        ui.add_space(12.0 * s);
         ui.label(egui::RichText::new("The wall behind this dialog follows as you drag; the diagram is the whole wall to scale.").small().weak());
-        ui.add_space(4.0);
+        ui.add_space(4.0 * s);
         self.layout_diagram(ui, wall);
+        });
+    }
+
+    /// "Control size" (ADR 0054): how big the overlays are. Nothing is written
+    /// until a size is picked; `--ui-scale` overrides it for the run, so the
+    /// combo is off then rather than appearing to do nothing.
+    fn control_size_combo(&mut self, ui: &mut egui::Ui, screen: Vec2) {
+        use crate::ui_scale::{self, UiScale};
+        let s = self.ui_scale;
+        let auto = ui_scale::auto_scale(screen);
+        let current = self.settings.ui_scale();
+        let label = |v: f32| format!("{v}\u{d7}");
+        let locked = self.flags.ui_scale.is_some();
+        // While --ui-scale rules, show the size in force, not the setting.
+        let shown = match current {
+            _ if locked => label(s),
+            UiScale::Auto => format!("Auto ({})", label(auto)),
+            UiScale::Fixed(v) => label(v),
+        };
+        let mut pick = None;
+        let resp = ui.add_enabled_ui(!locked, |ui| {
+            egui::ComboBox::from_id_salt("control-size").width(160.0 * s).selected_text(shown).show_ui(ui, |ui| {
+                if ui.selectable_label(current == UiScale::Auto, format!("Auto ({})", label(auto))).clicked() {
+                    pick = Some(serde_json::json!("auto"));
+                }
+                for v in [1.0_f32, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+                    if ui.selectable_label(current == UiScale::Fixed(v), label(v)).clicked() {
+                        pick = Some(serde_json::json!(v));
+                    }
+                }
+            });
+        });
+        if locked {
+            resp.response.on_disabled_hover_text("Set by --ui-scale for this run");
+        }
+        if pick.is_some() {
+            self.settings.beam_ui_scale = pick;
+        }
     }
 
     /// The wall to scale, built from the same geometry the wall is painted
     /// with, so the two cannot disagree.
     fn layout_diagram(&self, ui: &mut egui::Ui, wall: Rect) {
-        let width = ui.available_width().min(560.0);
+        let ui_s = self.ui_scale;
+        let ppp = ui.ctx().pixels_per_point();
+        let width = ui.available_width().min(560.0 * ui_s);
         let size = vec2(width, width * wall.height() / wall.width().max(1.0));
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let s = area.width() / wall.width().max(1.0);
@@ -665,7 +719,7 @@ impl Beam {
             let r = map(half);
             p.rect_filled(r, 0.0, Color32::from_rgb(34, 38, 48));
             let text = self.label_of(self.sides[i].as_ref());
-            p.text(r.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.0), Color32::from_gray(200));
+            p.text(r.center(), Align2::CENTER_CENTER, text, crate::ui_scale::font(12.0, ui_s, ppp), Color32::from_gray(200));
         }
         if let (Some(logo), Some(r)) = (&self.logo, logo_at) {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -684,35 +738,35 @@ fn percent_slider(ui: &mut egui::Ui, value: &mut f64) {
 }
 
 /// What the last request was: a swatch of the colour, where it went, when.
-fn last_send(ui: &mut egui::Ui, s: &crate::artnet::client::Status) {
-    let Some((at, url, ok)) = &s.last_request else { return };
-    ui.add_space(6.0);
+fn last_send(ui: &mut egui::Ui, st: &crate::artnet::client::Status, s: f32) {
+    let Some((at, url, ok)) = &st.last_request else { return };
+    ui.add_space(6.0 * s);
     ui.horizontal(|ui| {
-        if let Some(c) = s.last_colour {
-            let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+        if let Some(c) = st.last_colour {
+            let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0) * s, Sense::hover());
             let k = c.brightness as f32;
             let scale = |v: u8| (f32::from(v) * k).round() as u8;
-            ui.painter().rect_filled(r, 3.0, Color32::from_rgb(scale(c.rgb.r), scale(c.rgb.g), scale(c.rgb.b)));
+            ui.painter().rect_filled(r, 3.0 * s, Color32::from_rgb(scale(c.rgb.r), scale(c.rgb.g), scale(c.rgb.b)));
         }
         let path = url.find("://").and_then(|i| url[i + 3..].find('/').map(|j| &url[i + 3 + j..])).unwrap_or(url);
-        let what = match (&s.last_colour, s.active_mode) {
-            (Some(c), "reactive" | "effect" | "spatial") if s.last_spot.is_none() && s.last_spatial.is_none() =>
+        let what = match (&st.last_colour, st.active_mode) {
+            (Some(c), "reactive" | "effect" | "spatial") if st.last_spot.is_none() && st.last_spatial.is_none() =>
                 format!("rgb({}, {}, {}) at {:.0}%", c.rgb.r, c.rgb.g, c.rgb.b, c.brightness * 100.0),
-            _ => s.active_saver.clone().map_or_else(String::new, |n| format!("for {n} ({})", s.active_mode)),
+            _ => st.active_saver.clone().map_or_else(String::new, |n| format!("for {n} ({})", st.active_mode)),
         };
         let verb = if *ok { "Sent" } else { "Failed" };
         ui.label(egui::RichText::new(format!("{verb} {what} to {path} at {}", at.format("%H:%M:%S"))).small().weak());
     });
 }
 
-fn nav_item(ui: &mut egui::Ui, current: &mut Pane, pane: Pane, label: &str, state: &str, tone: Tone) {
+fn nav_item(ui: &mut egui::Ui, current: &mut Pane, pane: Pane, label: &str, state: &str, tone: Tone, s: f32) {
     let selected = *current == pane;
     let resp = ui
         .horizontal(|ui| {
             let r = ui.selectable_label(selected, label);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(state).small().weak());
-                dot(ui, tone);
+                dot(ui, tone, s);
             });
             r
         })

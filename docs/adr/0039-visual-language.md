@@ -32,4 +32,6 @@ which the prototype does, or a system font loaded at runtime; never embed
 TT Interphases. The prototype forces egui's dark theme (a light system theme
 put white panels over the wall). Re-derive the 12 px floor and 44 px targets
 for egui points at the wall's `pixels_per_point`, and map the colour tokens
-into an egui `Style`.
+into an egui `Style`. Done for the overlays: `ui_scale::scaled_style` enforces
+the floors in physical pixels at any scale and ppp
+([0054](0054-scale-the-overlays-not-the-wall.md)).

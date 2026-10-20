@@ -42,6 +42,7 @@ mod strange_attractor;
 mod testpattern;
 mod thumbs;
 mod transition;
+mod ui_scale;
 mod update;
 mod voronoi;
 mod wave_tank;
@@ -94,7 +95,7 @@ fn main() -> eframe::Result {
     for arg in &flags.unrecognised {
         log_error!("[TestFlags] unrecognised argument: {arg}");
     }
-    if flags.mock.is_some() || flags.no_signal || flags.developer || flags.screensaver_delay != flags::DEFAULT_SCREENSAVER_DELAY {
+    if flags.mock.is_some() || flags.no_signal || flags.developer || flags.screensaver_delay != flags::DEFAULT_SCREENSAVER_DELAY || flags.ui_scale.is_some() {
         log_info!("[TestFlags] test mode: {flags:?}");
     }
     // Test runs may sit beside the real app; only a real one takes the lock.
