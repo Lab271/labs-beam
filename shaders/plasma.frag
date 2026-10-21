@@ -259,6 +259,7 @@ float baseHue(float s) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    float broken = vec3(1.0); // THROWAWAY: proves the shaders job goes red (#41)
   // World space: divide by the SHORT axis, so the pattern is not stretched 5:1
   // on the wall (issue #114) and a wider canvas shows more plasma rather than a
   // magnified version of the same plasma. y spans [-0.5, 0.5].
