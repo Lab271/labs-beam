@@ -58,4 +58,12 @@ source resolution instead of inferring it from black bars. That is a KS
 property query, hard from Electron and ordinary from Rust. Check first that
 the query works while the app holds the card ([0006](0006-app-and-wall-setup-live-in-separate-repos.md)).
 
-**Detection is ported** (`crop.rs`, wired in `app.rs`). Reading the source resolution from the driver is #40; saved per-input boxes against false crops on dark content are #42.
+**Detection is ported** (`crop.rs`, wired in `app.rs`). Reading the source resolution from the driver is #40.
+
+**Saved boxes (#42).** Automatic crops to whatever snaps, so a dark slide with a lopsided title can still be cropped (the known failure above). Each input now has a mode, `beamCropMode`: `off`, `saved` or `automatic`. **Saved boxes is the default** for every input, so an unset key behaves as `saved`; `cropLetterbox: false` still means Off everywhere. Both `beamCropMode` and `beamCropBoxes` are kept as JSON, written back as found, and absent until used (ADR 0041).
+
+- Boxes are insets in percent of the frame. 5:1 and 16:10 are built in, fixed, never stored. Others are saved per input with "Save current black box" (Settings > Inputs), only for a known, snapped shape and not twice.
+- **Enter** a box after 3 samples whose bars match it within 1.5% per side (about 3 of the 216 thumbnail rows). **Leave** it only after 3 samples with picture *outside* the box (2% rule, the row or column just beyond the edge skipped for the downscale blend), going to the box the bars match, else none. Black sides or a dark slide *inside* the box never move it. A uniform frame says nothing. Changing mode or a new stream resets.
+- Every change is logged as `[Crop] ... 5:1 -> 16:10 (picture outside the 5:1 box, matches saved 16:10 box)`.
+- The built-in boxes assume a 16:9 frame, which the wall's cards always deliver; a saved box is relative to whatever frame it was saved from.
+- Automatic is unchanged. Detection stays in the health sample in `logic` (ADR 0052).

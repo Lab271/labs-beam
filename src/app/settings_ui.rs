@@ -72,6 +72,9 @@ const STILL: Vec2 = vec2(96.0, 54.0);
 const NAV_WIDTH: f32 = 180.0;
 const BODY_HEIGHT: f32 = 440.0;
 const NAME_WIDTH: f32 = 280.0;
+const CROP_WIDTH: f32 = 140.0;
+/// How long "Saved 5:4, 14.8% left and right" stays beside its button.
+const CROP_NOTE_FOR: Duration = Duration::from_secs(6);
 
 fn tone_color(tone: Tone) -> Color32 {
     match tone {
@@ -233,13 +236,14 @@ impl Beam {
         let devices = self.devices.clone();
         let mut enabled_index = 0;
         egui::ScrollArea::vertical().max_height(ui.available_height()).show(ui, |ui| {
-            egui::Grid::new("settings-inputs").num_columns(6).spacing([12.0 * s, 10.0 * s]).show(ui, |ui| {
+            egui::Grid::new("settings-inputs").num_columns(7).spacing([12.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.weak("Key");
                 ui.weak("");
                 ui.weak("Name");
                 ui.weak("Enabled");
                 ui.weak("Start-up");
                 ui.weak("No-signal references");
+                ui.weak("Cropping");
                 ui.end_row();
 
                 for (d, (enabled, state)) in devices.iter().zip(states) {
@@ -302,6 +306,7 @@ impl Beam {
                     }
 
                     self.references_cell(ui, &d.id);
+                    self.crop_cell(ui, &d.id);
                     ui.end_row();
                 }
             });
@@ -384,6 +389,73 @@ impl Beam {
             }
             if count > 0 && ui.button("Clear").clicked() {
                 self.clear_references(id);
+            }
+        });
+    }
+
+    /// The input's black-bar cropping (#42, ADR 0015): the mode, and in Saved
+    /// boxes mode the boxes it may crop to. Saving is from whichever half
+    /// shows the device, as capturing a reference is.
+    fn crop_cell(&mut self, ui: &mut egui::Ui, id: &str) {
+        let s = self.ui_scale;
+        let mode = self.settings.crop_mode(id);
+        let off_for_all = !self.settings.crop_letterbox;
+        ui.vertical(|ui| {
+            // Fixed, so a long saved-box line wraps instead of widening the
+            // modal.
+            ui.set_min_width(CROP_WIDTH * s);
+            ui.set_max_width(CROP_WIDTH * s);
+            ui.spacing_mut().item_spacing.y = 2.0 * s;
+            ui.add_enabled_ui(!off_for_all, |ui| {
+                let mut picked = mode;
+                egui::ComboBox::from_id_salt(("crop-mode", id)).selected_text(mode.label()).width(120.0 * s).show_ui(ui, |ui| {
+                    for m in CropMode::ALL {
+                        ui.selectable_value(&mut picked, m, m.label());
+                    }
+                });
+                if picked != mode {
+                    self.settings.set_crop_mode(id, picked);
+                }
+            });
+            if off_for_all {
+                ui.label(egui::RichText::new("Off for every input (cropLetterbox)").small().weak());
+                return;
+            }
+            if mode != CropMode::Saved {
+                return;
+            }
+            ui.label(egui::RichText::new("5:1 · 16:10, built in").small().weak());
+            let built_in = crate::crop::built_in_boxes().len();
+            let mut delete = None;
+            for (i, b) in self.settings.crop_boxes(id).iter().skip(built_in).enumerate() {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(b.describe()).small());
+                    if ui.small_button("Delete").clicked() {
+                        delete = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = delete {
+                self.settings.remove_crop_box(id, i);
+            }
+            let on_half = self.sides.iter().any(|side| side.as_deref() == Some(id));
+            let has_frame = self.slots.get(id).and_then(|s| s.stream.as_ref()).and_then(Stream::latest).is_some();
+            let save = ui.add_enabled(on_half && has_frame, egui::Button::new("Save current black box").small())
+                .on_hover_text("Remember the black bars this picture has now, so the wall crops to them \
+                    whenever the source comes back in this shape. Only a known shape is saved.")
+                .on_disabled_hover_text(if on_half { "No picture yet." } else { "Put this input on a half first." });
+            if save.clicked() {
+                self.save_crop_box(id);
+            }
+            if let Some((note_id, text, at)) = &self.crop_note
+                && note_id == id
+            {
+                if at.elapsed() < CROP_NOTE_FOR {
+                    ui.label(egui::RichText::new(text).small());
+                    ui.ctx().request_repaint_after(CROP_NOTE_FOR);
+                } else {
+                    self.crop_note = None;
+                }
             }
         });
     }

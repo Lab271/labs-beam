@@ -15,6 +15,7 @@ use eframe::egui::{
 use crate::audio;
 use crate::artnet::{self, observer, worker::{Msg as ArtnetMsg, Worker as ArtnetWorker}};
 use crate::capture::{self, Device, Stream};
+use crate::crop::{CropMode, SavedBox};
 use crate::developer;
 use crate::gpu_video;
 use crate::flags::Flags;
@@ -334,6 +335,9 @@ pub struct Beam {
     /// Decoded no-signal references per device, and the thread that compares
     /// against them -- started only once some device has references.
     references: HashMap<String, Arc<Vec<reference::Image>>>,
+    /// What the last "Save current black box" did, for six seconds, beside
+    /// its button: (device id, text, when).
+    crop_note: Option<(String, String, Instant)>,
     detector: Option<reference::Detector>,
     next_detect: Instant,
     /// Audio inputs open only once the microphone prompt is answered.
@@ -451,6 +455,7 @@ impl Beam {
             updater: None,
             _awake: keep_awake(),
             references: HashMap::new(),
+            crop_note: None,
             detector: None,
             next_detect: Instant::now(),
             mic_ready: Arc::new(AtomicBool::new(true)),
@@ -878,7 +883,6 @@ impl Beam {
         let now_ms = self.now_ms();
         let who = self.sides_by_device();
         let summary = now_ms - self.last_health_summary >= HEALTH_SUMMARY_MS;
-        let crop_on = self.settings.crop_letterbox;
         if summary {
             self.last_health_summary = now_ms;
         }
@@ -901,7 +905,8 @@ impl Beam {
                 continue;
             }
             slot.next_sample = now_ms + health_limits::SAMPLE_MS;
-            check_and_hand_over(id, slot, &mut self.sweep, frame.as_deref(), now_ms, (sides, label), summary, crop_on);
+            let crop = (self.settings.crop_mode(id), self.settings.crop_boxes(id));
+            check_and_hand_over(id, slot, &mut self.sweep, frame.as_deref(), now_ms, (sides, label), summary, &crop);
         }
     }
 
@@ -981,6 +986,38 @@ impl Beam {
         let refs = self.references.entry(id.to_owned()).or_default();
         Arc::make_mut(refs).push(img);
         log_info!("[Detection] captured reference {} for {}", refs.len(), short_id(id));
+    }
+
+    /// Save the black box the device's picture sits in (#42), for Saved boxes
+    /// mode. Only a known, snapped shape is stored, and not twice. The result
+    /// shows beside the button for a few seconds: the toast is behind the
+    /// Settings modal.
+    fn save_crop_box(&mut self, id: &str) {
+        let Some(frame) = self.slots.get(id).and_then(|s| s.stream.as_ref()).and_then(Stream::latest) else { return };
+        let (tw, th) = HEALTH_THUMB;
+        let luma = crate::crop::luma_grid(&frame.health_thumbnail(tw, th));
+        let note = match crate::crop::box_from_frame(&luma, tw, th, frame.width(), frame.height()) {
+            None => "No black bars to save".to_owned(),
+            Some(b) => {
+                let known = self.settings.crop_boxes(id);
+                let bars = crate::crop::measure_bars(&luma, tw, th);
+                // The saved box must itself match what is on screen, or it
+                // would never be entered: say there is nothing to save.
+                let matches_itself = bars.is_some_and(|bars| crate::crop::match_saved_box(&bars, std::slice::from_ref(&b)).is_some());
+                let dup = known.iter().find(|k| **k == b).or_else(|| bars.and_then(|bars| crate::crop::match_saved_box(&bars, &known)));
+                match (matches_itself, dup) {
+                    (false, _) => "No black bars to save".to_owned(),
+                    (true, Some(dup)) => format!("Already have {}", dup.describe()),
+                    (true, None) => {
+                        let text = format!("Saved {}", b.describe());
+                        log_info!("[Crop] {}: {text}", short_id(id));
+                        self.settings.add_crop_box(id, b);
+                        text
+                    }
+                }
+            }
+        };
+        self.crop_note = Some((id.to_owned(), note, Instant::now()));
     }
 
     /// Once, on the first device list: references whose device is not
@@ -1319,7 +1356,7 @@ impl Beam {
         let Some(tex) = slot.texture.as_ref() else { return };
         // The black-bar crop as texture coordinates (Electron:
         // object-view-box), then object-fit: contain on what is left.
-        let crop = slot.crop.current().filter(|_| self.settings.crop_letterbox);
+        let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
         let ([u0, v0], [u1, v1]) = crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv);
         let size = tex.size_vec2() * vec2(u1 - u0, v1 - v0);
         let scale = (half.width() / size.x).min(half.height() / size.y);
@@ -1669,9 +1706,9 @@ fn check_and_hand_over(
     now: f64,
     who: (&[&str], &str),
     summary: bool,
-    crop_on: bool,
+    crop: &(CropMode, Vec<SavedBox>),
 ) {
-    if let Some(old) = check_health(id, slot, frame, now, who, summary, crop_on) {
+    if let Some(old) = check_health(id, slot, frame, now, who, summary, crop) {
         sweep.close_for_wall(id.to_owned(), old, now);
     }
 }
@@ -1700,7 +1737,7 @@ fn check_health(
     // The halves showing this device, and its name: for the per-side lines.
     (sides, label): (&[&str], &str),
     summary: bool,
-    crop_on: bool,
+    (crop_mode, boxes): &(CropMode, Vec<SavedBox>),
 ) -> Option<Stream> {
     let Some(stream) = &slot.stream else { return None };
     match stream.error() {
@@ -1730,13 +1767,26 @@ fn check_health(
             let (tw, th) = HEALTH_THUMB;
             let thumb = frame.map(|f| f.health_thumbnail(tw, th));
             let stats = thumb.as_ref().map(|t| health::luma_stats(t));
+            let uniform = stats.as_ref().is_some_and(health::is_uniform);
             slot.health.sample(Sample { frames: Some(frame.map_or(0, |f| f.seq)), ended: false, stats }, now);
-            if let (true, Some(t), Some(f)) = (crop_on, &thumb, frame) {
-                let detected = crate::crop::detect(&crate::crop::luma_grid(t), tw, th, f.width(), f.height());
-                if slot.crop.update(detected.as_ref()) {
-                    let what = slot.crop.current().map_or_else(|| "none".to_owned(), |c| {
-                        format!("{} {} of {}x{} (measured {:.3}:1)", c.shape, c.css(), f.width(), f.height(), c.measured)
-                    });
+            slot.crop.set_mode(*crop_mode);
+            if let (Some(t), Some(f)) = (&thumb, frame) {
+                let luma = crate::crop::luma_grid(t);
+                let what = match crop_mode {
+                    CropMode::Off => None,
+                    CropMode::Automatic => {
+                        let detected = crate::crop::detect(&luma, tw, th, f.width(), f.height());
+                        slot.crop.update(detected.as_ref()).then(|| {
+                            slot.crop.current().map_or_else(|| "none".to_owned(), |c| {
+                                format!("{} {} of {}x{} (measured {:.3}:1)", c.shape, c.css(), f.width(), f.height(), c.measured)
+                            })
+                        })
+                    }
+                    CropMode::Saved => {
+                        slot.crop.update_saved(&luma, tw, th, uniform, boxes)
+                    }
+                };
+                if let Some(what) = what {
                     for side in sides {
                         log_info!("[Crop] {side} ({label}): {what}");
                     }
@@ -2143,6 +2193,39 @@ mod tests {
         Slot::open(&device, &egui::Context::default(), 0.0)
     }
 
+    #[test]
+    fn off_resets_the_crop_so_saved_does_not_bring_back_a_stale_one() {
+        let device = capture::mock_devices(1, None, None, None).remove(0);
+        let mut slot = Slot::open(&device, &egui::Context::default(), 0.0);
+        let started = Instant::now();
+        let frame = loop {
+            if let Some(f) = slot.stream.as_ref().and_then(Stream::latest) {
+                break f;
+            }
+            assert!(started.elapsed().as_secs() < 5, "the mock never produced a frame");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // A 5:1 band entered in Saved mode.
+        let boxes = crate::crop::built_in_boxes().to_vec();
+        let (w, h) = (crate::crop::SAMPLE_W, crate::crop::SAMPLE_H);
+        let mut luma = vec![0u8; w * h];
+        for y in 70..147 {
+            luma[y * w..(y + 1) * w].fill(128);
+        }
+        for _ in 0..crate::crop::STABLE_SAMPLES {
+            slot.crop.update_saved(&luma, w, h, false, &boxes);
+        }
+        assert!(slot.crop.current().is_some());
+        let sides: &[&str] = &["left"];
+        let check = |slot: &mut Slot, mode| {
+            check_health("m1", slot, Some(&frame), 0.0, (sides, "Mock"), false, &(mode, boxes.clone()));
+        };
+        check(&mut slot, CropMode::Off);
+        assert!(slot.crop.current().is_none(), "Off drops the crop");
+        check(&mut slot, CropMode::Saved);
+        assert!(slot.crop.current().is_none(), "Saved starts over, and the mock has no bars");
+    }
+
     /// Reap at `at` until the sweep says `id` is free at `free_at`.
     fn reap_until_free(sweep: &mut crate::thumbs::Sweep<Stream>, id: &str, at: f64, free_at: f64) {
         let started = Instant::now();
@@ -2164,7 +2247,7 @@ mod tests {
         }
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
         check(&mut slot, 0.0);
         assert!(slot.stream.is_some());
         check(&mut slot, 2000.0);
@@ -2194,7 +2277,7 @@ mod tests {
         let mut slot = failed_slot(capture::MockFault::Busy);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
         assert!(!slot.in_use.active());
         check(&mut slot, 0.0);
         assert!(slot.in_use.active());
@@ -2215,7 +2298,7 @@ mod tests {
         let mut slot = failed_slot(capture::MockFault::Fail);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        check_and_hand_over("mock-input-1", &mut slot, &mut sweep, None, 0.0, (sides, "Mock"), false, false);
+        check_and_hand_over("mock-input-1", &mut slot, &mut sweep, None, 0.0, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
         assert!(!slot.in_use.active());
         assert!(slot_no_signal(&slot, true), "still the plain NO SIGNAL board");
         assert!(matches!(slot_state(&slot, true), InputState::Failed(_)));
@@ -2227,7 +2310,7 @@ mod tests {
         slot.in_use.failed(Some(crate::in_use::Problem::InUse), 0.0);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
         check(&mut slot, 1000.0);
         assert!(slot.in_use.active(), "still opening");
         check(&mut slot, 20_000.0);

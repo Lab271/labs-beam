@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use crate::crop::{built_in_boxes, CropMode, SavedBox};
 use crate::filelog::{log_error, log_info, log_warn};
 
 /// Electron's `debouncedSaveSettings` delay: a slider drag writes once, after
@@ -62,13 +63,26 @@ pub struct InputSettings {
     /// round. Electron ignores the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<String>,
+    /// How this input's black bars are cropped (ADR 0015): `"off"`,
+    /// `"saved"` or `"automatic"`. `beamCropMode`, because Electron has no
+    /// such key and a future one must not collide. Kept as JSON: anything else
+    /// reads as Saved and is written back as found (ADR 0041). Never written
+    /// until the operator picks a mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_crop_mode: Option<Value>,
+    /// The boxes saved for this input, `[{name, top, right, bottom, left}]`
+    /// in percent of the frame. Kept as JSON so an entry Beam cannot read is
+    /// written back in place, never dropped or reordered. Never written until
+    /// a box is saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_crop_boxes: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for InputSettings {
     fn default() -> Self {
-        Self { name: None, enabled: true, audio_device: None, extra: Map::new() }
+        Self { name: None, enabled: true, audio_device: None, beam_crop_mode: None, beam_crop_boxes: None, extra: Map::new() }
     }
 }
 
@@ -230,6 +244,50 @@ impl Settings {
     /// The operator's name if set and not blank.
     pub fn name_of(&self, id: &str) -> Option<&str> {
         self.inputs.get(id)?.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    }
+
+    /// The input's cropping mode. `cropLetterbox: false` is Off for every
+    /// input; otherwise `beamCropMode`, and an unset or unknown value is Saved.
+    pub fn crop_mode(&self, id: &str) -> CropMode {
+        if !self.crop_letterbox {
+            return CropMode::Off;
+        }
+        let key = self.inputs.get(id).and_then(|i| i.beam_crop_mode.as_ref()).and_then(Value::as_str);
+        CropMode::ALL.into_iter().find(|m| Some(m.key()) == key).unwrap_or_default()
+    }
+
+    /// Choosing the default does not write a key nobody had set.
+    pub fn set_crop_mode(&mut self, id: &str, mode: CropMode) {
+        if mode == CropMode::Saved && self.inputs.get(id).is_none_or(|i| i.beam_crop_mode.is_none()) {
+            return;
+        }
+        self.input_mut(id).beam_crop_mode = Some(Value::String(mode.key().to_owned()));
+    }
+
+    /// The built-in boxes, then the input's saved ones that Beam can read.
+    pub fn crop_boxes(&self, id: &str) -> Vec<SavedBox> {
+        let saved = self.inputs.get(id).and_then(|i| i.beam_crop_boxes.as_ref()).and_then(Value::as_array);
+        let readable = saved.into_iter().flatten().filter_map(|v| serde_json::from_value::<SavedBox>(v.clone()).ok());
+        built_in_boxes().into_iter().chain(readable).collect()
+    }
+
+    pub fn add_crop_box(&mut self, id: &str, b: SavedBox) {
+        let Ok(v) = serde_json::to_value(b) else { return };
+        let entry = &mut self.input_mut(id).beam_crop_boxes;
+        match entry {
+            Some(Value::Array(a)) => a.push(v),
+            _ => *entry = Some(Value::Array(vec![v])),
+        }
+    }
+
+    /// Delete the `index`th saved box among those Beam can read (so the list
+    /// the Settings pane shows). Entries it cannot read stay where they are.
+    pub fn remove_crop_box(&mut self, id: &str, index: usize) {
+        let Some(Value::Array(a)) = self.inputs.get_mut(id).and_then(|i| i.beam_crop_boxes.as_mut()) else { return };
+        let at = a.iter().enumerate().filter(|(_, v)| serde_json::from_value::<SavedBox>((*v).clone()).is_ok()).nth(index).map(|(i, _)| i);
+        if let Some(at) = at {
+            a.remove(at);
+        }
     }
 
     pub fn saver_enabled(&self, name: &str) -> bool {
@@ -620,6 +678,64 @@ mod tests {
         }
         let s = parse(r#"{"beamUiScale": true}"#).unwrap();
         assert_eq!(s.ui_scale(), crate::ui_scale::UiScale::Auto);
+    }
+
+    #[test]
+    fn crop_mode_defaults_to_saved_and_is_not_written() {
+        let mut s = Settings::default();
+        assert_eq!(s.crop_mode("x"), CropMode::Saved);
+        s.set_crop_mode("x", CropMode::Saved);
+        s.input_mut("y");
+        let back = serde_json::to_value(&s).unwrap();
+        assert!(back["inputs"]["y"].get("beamCropMode").is_none());
+        assert!(back["inputs"]["y"].get("beamCropBoxes").is_none());
+        assert!(back["inputs"].get("x").is_none(), "reading a mode creates no entry");
+        s.set_crop_mode("y", CropMode::Automatic);
+        assert_eq!(s.crop_mode("y"), CropMode::Automatic);
+        assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["y"]["beamCropMode"], "automatic");
+    }
+
+    #[test]
+    fn crop_letterbox_false_is_off_for_every_input() {
+        let s = parse(r#"{"cropLetterbox":false,"inputs":{"x":{"beamCropMode":"automatic"}}}"#).unwrap();
+        assert_eq!(s.crop_mode("x"), CropMode::Off);
+        assert_eq!(s.crop_mode("elsewhere"), CropMode::Off);
+    }
+
+    #[test]
+    fn crop_keys_round_trip_and_keep_what_they_do_not_understand() {
+        let text = r#"{"inputs":{"x":{"beamCropMode":"sideways","beamCropBoxes":[{"name":"5:4","top":0,"right":14.8,"bottom":0,"left":14.8},42]}}}"#;
+        let mut s = parse(text).unwrap();
+        assert_eq!(s.crop_mode("x"), CropMode::Saved);
+        assert_eq!(s.crop_boxes("x").len(), 3, "two built-ins and the one readable entry");
+        let want: Value = serde_json::from_str(text).unwrap();
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(back["inputs"]["x"]["beamCropMode"], want["inputs"]["x"]["beamCropMode"]);
+        assert_eq!(back["inputs"]["x"]["beamCropBoxes"], want["inputs"]["x"]["beamCropBoxes"]);
+
+        // Deleting the readable one leaves the other entry where it was.
+        s.remove_crop_box("x", 0);
+        assert_eq!(s.crop_boxes("x").len(), 2);
+        assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["x"]["beamCropBoxes"], serde_json::json!([42]));
+    }
+
+    #[test]
+    fn deleting_counts_readable_boxes_not_raw_entries() {
+        let mut s = parse(r#"{"inputs":{"x":{"beamCropBoxes":[42,{"name":"5:4","top":0,"right":14.8,"bottom":0,"left":14.8}]}}}"#).unwrap();
+        s.remove_crop_box("x", 0);
+        assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["x"]["beamCropBoxes"], serde_json::json!([42]));
+        s.remove_crop_box("x", 0);
+        assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["x"]["beamCropBoxes"], serde_json::json!([42]));
+    }
+
+    #[test]
+    fn saving_a_box_appends_after_the_ones_there() {
+        let mut s = parse(r#"{"inputs":{"x":{"beamCropBoxes":[42]}}}"#).unwrap();
+        s.add_crop_box("x", SavedBox { name: "3:2".into(), top: 0.0, right: 8.0, bottom: 0.0, left: 8.0 });
+        let boxes = s.crop_boxes("x");
+        assert_eq!(boxes.len(), 3);
+        assert_eq!(boxes[2].name, "3:2");
+        assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["x"]["beamCropBoxes"][0], 42);
     }
 
     #[test]
