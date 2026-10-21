@@ -21,6 +21,7 @@ mod frame_pool;
 mod gl_saver;
 mod gpu_video;
 mod health;
+mod in_use;
 mod logo;
 mod mdns;
 mod metaballs;

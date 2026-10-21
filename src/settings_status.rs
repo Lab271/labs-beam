@@ -25,6 +25,8 @@ pub enum InputState {
     Dark,
     /// Closed for a reopen, about to open again.
     Reopening,
+    /// Another program holds the card (#75); reopens go on as usual.
+    InUse,
     Failed(String),
 }
 
@@ -66,6 +68,7 @@ pub fn input_status(enabled: bool, state: &InputState) -> (Tone, String) {
         InputState::Live { width, height } => (Tone::Ok, format!("Live, {width}x{height}.")),
         InputState::Dark => (Tone::Warn, "On screen, picture is one flat colour. Retrying.".into()),
         InputState::Reopening => (Tone::Warn, "Reopening…".into()),
+        InputState::InUse => (Tone::Warn, "In use by another program. Retrying.".into()),
         InputState::Failed(e) => (Tone::Warn, format!("{e}. Retrying.")),
     }
 }
@@ -75,7 +78,7 @@ pub fn input_status(enabled: bool, state: &InputState) -> (Tone, String) {
 pub fn inputs_nav(states: &[(bool, InputState)]) -> (String, Tone) {
     let enabled = states.iter().filter(|(e, _)| *e).count();
     let text = format!("{enabled} of {}", states.len());
-    let failing = states.iter().any(|(e, s)| *e && matches!(s, InputState::Failed(_) | InputState::Dark));
+    let failing = states.iter().any(|(e, s)| *e && matches!(s, InputState::Failed(_) | InputState::Dark | InputState::InUse));
     let tone = if states.is_empty() || enabled == 0 || failing { Tone::Warn } else { Tone::Ok };
     (text, tone)
 }
@@ -180,6 +183,12 @@ pub fn orphan_banner_text(orphans: &[crate::reference::Orphan]) -> Option<String
 mod tests {
     use super::*;
     use crate::reference::Orphan;
+
+    #[test]
+    fn in_use_reads_plainly() {
+        assert_eq!(input_status(true, &InputState::InUse), (Tone::Warn, "In use by another program. Retrying.".into()));
+        assert_eq!(inputs_nav(&[(true, InputState::InUse)]).1, Tone::Warn);
+    }
 
     #[test]
     fn save_status_warns_about_an_unreadable_file() {

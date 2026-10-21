@@ -87,6 +87,27 @@ fn dot(ui: &mut egui::Ui, tone: Tone, s: f32) {
     ui.painter().circle_filled(r.center(), 4.0 * s, tone_color(tone));
 }
 
+/// What Settings says about one slot. `wanted`: its device is present and
+/// enabled, which an in-use episode needs (a device that vanished is not "in use").
+pub(super) fn slot_state(slot: &Slot, wanted: bool) -> InputState {
+    if in_use_shown(slot, wanted) {
+        return InputState::InUse;
+    }
+    let Some(stream) = &slot.stream else { return InputState::Reopening };
+    match slot.health.status() {
+        Status::Ok => match stream.latest() {
+            Some(f) => InputState::Live { width: f.width(), height: f.height() },
+            None => InputState::Opening,
+        },
+        Status::Idle | Status::Opening => InputState::Opening,
+        Status::Dark => InputState::Dark,
+        Status::NoFrames => InputState::Failed("No frames since it opened".into()),
+        Status::Stalled => InputState::Failed("Frames stopped".into()),
+        Status::Ended => InputState::Failed("The stream ended".into()),
+        Status::OpenFailed => InputState::Failed(format!("Could not open: {}", slot.health.info().error.unwrap_or_default())),
+    }
+}
+
 impl Beam {
     fn input_state(&self, id: &str) -> InputState {
         let on_screen = self.visible_sides().iter().any(|&i| self.sides[i].as_deref() == Some(id));
@@ -94,19 +115,7 @@ impl Beam {
             return InputState::NotOnScreen;
         }
         let Some(slot) = self.slots.get(id) else { return InputState::Opening };
-        let Some(stream) = &slot.stream else { return InputState::Reopening };
-        match slot.health.status() {
-            Status::Ok => match stream.latest() {
-                Some(f) => InputState::Live { width: f.width(), height: f.height() },
-                None => InputState::Opening,
-            },
-            Status::Idle | Status::Opening => InputState::Opening,
-            Status::Dark => InputState::Dark,
-            Status::NoFrames => InputState::Failed("No frames since it opened".into()),
-            Status::Stalled => InputState::Failed("Frames stopped".into()),
-            Status::Ended => InputState::Failed("The stream ended".into()),
-            Status::OpenFailed => InputState::Failed(format!("Could not open: {}", slot.health.info().error.unwrap_or_default())),
-        }
+        slot_state(slot, self.device_wanted(id))
     }
 
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context, wall: Rect) {

@@ -52,6 +52,8 @@ pub enum MockFault {
     Stall,
     /// The device cannot be opened.
     Fail,
+    /// Another program holds the device: the wall's own error, every attempt (#75).
+    Busy,
 }
 
 /// How long a `Stall` mock delivers before it stops.
@@ -160,7 +162,13 @@ impl Stream {
                     run_camera(&d, &s, &st, &ctx)
                 };
                 if let Err(e) = result {
-                    log_error!("[Video] {}: {e}", d.label);
+                    // A card held by another program fails on every retry;
+                    // the app logs that once per episode (`in_use`). After
+                    // frames have flowed (preempted mid-stream) it is news.
+                    let before_any_frame = s.latest.lock().unwrap().is_none();
+                    if !(before_any_frame && crate::in_use::classify(&e).is_some()) {
+                        log_error!("[Video] {}: {e}", d.label);
+                    }
                     *s.error.lock().unwrap() = Some(e);
                     ctx.request_repaint();
                 }
@@ -289,6 +297,9 @@ fn letterboxed(n: usize, phase: f32, ratio: f64) -> Vec<u8> {
 fn run_mock(n: usize, fault: Option<MockFault>, shape: Option<f64>, shared: &Shared, stop: &AtomicBool, ctx: &egui::Context) -> Result<(), String> {
     if fault == Some(MockFault::Fail) {
         return Err("could not open (--mock-fault=fail)".into());
+    }
+    if fault == Some(MockFault::Busy) {
+        return Err("Could not capture frame: Hardware MFT failed to start streaming due to lack of hardware resources. (0xC00D3704)".into());
     }
     let period = Duration::from_millis(1000 / MOCK_FPS);
     let start = Instant::now();

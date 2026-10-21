@@ -30,9 +30,10 @@
 //! dark cadence is slow because "nothing plugged in all night" is the steady
 //! state.
 //!
-//! These statuses decide **reopening**. Only `OpenFailed` puts the NO SIGNAL
-//! board up (see `Beam::side_no_signal`): a dark or stalled card on the
-//! wall stays black while it is retried, as in Electron.
+//! These statuses decide **reopening**. Only `OpenFailed` -- and a card another
+//! program holds (`in_use`, #75), which is `OpenFailed` underneath -- puts the
+//! NO SIGNAL board up (see `Beam::side_no_signal`): a dark or stalled card on
+//! the wall stays black while it is retried, as in Electron.
 
 pub mod limits {
     /// Open but no frame at all after this long: the card is not delivering.

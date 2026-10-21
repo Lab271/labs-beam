@@ -18,7 +18,7 @@ cargo run --release                           # real capture devices (nokhwa)
 cargo run --release -- --test-pattern --hud   # two 4K60 inputs, frame-rate overlay
 cargo run --release -- --mock=2 --ui-scale=1.5   # overlay size for this run (Settings, Layout: Control size; default auto)
 cargo run --release -- --mock=2 --developer     # developer mode for this run: gated features (Art-Net) appear
-cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail)
+cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail, busy: a card another program holds)
 cargo test
 cargo run --release --example capture_rate -- --list   # how fast do the cards deliver?
 ```

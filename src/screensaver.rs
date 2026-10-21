@@ -299,6 +299,9 @@ pub fn paint_split_flap(painter: &egui::Painter, rect: Rect, lines: &[&str], cap
 /// ADR 0020: the line under the board.
 pub const PRESENTER_BOOTH: &str = "Connect your device to the presenter booth";
 
+/// The line under the board while another program holds the card (#75).
+pub const IN_USE_CAPTION: &str = "Another program is using this capture card";
+
 const BOARD_ROWS: usize = 3;
 const MIN_COLS: usize = 16;
 const MAX_COLS: usize = 48;
@@ -319,8 +322,9 @@ pub fn format_downtime(d: Duration) -> String {
 }
 
 /// The board's rows for one dark side: input name first.
-pub fn board_rows(name: &str, down: Option<Duration>) -> Vec<String> {
-    let mut rows = vec![name.to_owned(), "NO SIGNAL".to_owned()];
+/// `in_use`: another program holds the card (#75), so the second row says so.
+pub fn board_rows(name: &str, down: Option<Duration>, in_use: bool) -> Vec<String> {
+    let mut rows = vec![name.to_owned(), if in_use { "IN USE" } else { "NO SIGNAL" }.to_owned()];
     rows.extend(down.map(format_downtime));
     rows
 }
@@ -516,8 +520,13 @@ mod tests {
 
     #[test]
     fn board_rows_name_the_input_first() {
-        assert_eq!(board_rows("HDMI 01", Some(Duration::from_secs(271))), ["HDMI 01", "NO SIGNAL", "DOWN 04:31"]);
-        assert_eq!(board_rows("HDMI 01", None), ["HDMI 01", "NO SIGNAL"]);
+        assert_eq!(board_rows("HDMI 01", Some(Duration::from_secs(271)), false), ["HDMI 01", "NO SIGNAL", "DOWN 04:31"]);
+        assert_eq!(board_rows("HDMI 01", None, false), ["HDMI 01", "NO SIGNAL"]);
+    }
+
+    #[test]
+    fn board_rows_say_in_use() {
+        assert_eq!(board_rows("HDMI 01", None, true), ["HDMI 01", "IN USE"]);
     }
 
     #[test]
