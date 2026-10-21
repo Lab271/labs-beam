@@ -10,6 +10,7 @@
 //! Mock inputs (`--mock`) are generated here rather than stubbed in the UI, so
 //! detection reads them through exactly the path a capture card takes.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -129,9 +130,15 @@ pub fn pixels_from_rgba(rgba: Vec<u8>) -> Vec<egui::Color32> {
     })
 }
 
+/// How many published frames a stream keeps for the paced upload. Up to three
+/// more pooled frame buffers per card than the one-slot mailbox held.
+pub const RECENT_FRAMES: usize = 4;
+
 #[derive(Default)]
 struct Shared {
-    latest: Mutex<Option<Arc<Frame>>>,
+    /// The newest `RECENT_FRAMES` frames, oldest first (ADR 0055). One mutex,
+    /// held for a push and a pop; the Arcs are the same handoff as before.
+    recent: Mutex<VecDeque<Arc<Frame>>>,
     error: Mutex<Option<String>>,
 }
 
@@ -165,7 +172,7 @@ impl Stream {
                     // A card held by another program fails on every retry;
                     // the app logs that once per episode (`in_use`). After
                     // frames have flowed (preempted mid-stream) it is news.
-                    let before_any_frame = s.latest.lock().unwrap().is_none();
+                    let before_any_frame = s.recent.lock().unwrap().is_empty();
                     if !(before_any_frame && crate::in_use::classify(&e).is_some()) {
                         log_error!("[Video] {}: {e}", d.label);
                     }
@@ -177,8 +184,15 @@ impl Stream {
         Self { shared, stop, handle: Some(handle) }
     }
 
+    /// The newest frame. Health, stills, references and the HUD read this;
+    /// only the paced upload in `update_frames` looks further back.
     pub fn latest(&self) -> Option<Arc<Frame>> {
-        self.shared.latest.lock().unwrap().clone()
+        self.shared.recent.lock().unwrap().back().cloned()
+    }
+
+    /// Frames newer than `seq`, oldest first: at most `RECENT_FRAMES`.
+    pub fn newer_than(&self, seq: u64) -> Vec<Arc<Frame>> {
+        self.shared.recent.lock().unwrap().iter().filter(|f| f.seq > seq).cloned().collect()
     }
 
     pub fn error(&self) -> Option<String> {
@@ -212,7 +226,13 @@ impl Drop for Stream {
 }
 
 fn publish(shared: &Shared, frame: Frame, ctx: &egui::Context) {
-    *shared.latest.lock().unwrap() = Some(Arc::new(frame));
+    {
+        let mut recent = shared.recent.lock().unwrap();
+        recent.push_back(Arc::new(frame));
+        if recent.len() > RECENT_FRAMES {
+            recent.pop_front();
+        }
+    }
     ctx.request_repaint();
 }
 

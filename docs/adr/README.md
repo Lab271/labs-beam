@@ -111,6 +111,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0050](0050-supply-chain-and-licence.md) | Supply chain and licence: SHA-pinned actions, delayed Dependabot, public registries, Apache-2.0 with SPDX headers | Accepted | Keep | Partial |
 | [0053](0053-beam-lives-in-its-own-repo.md) | Ship the port as Beam, from its own repository | Accepted | Keep (egui-only decision) | Done |
 | [0054](0054-scale-the-overlays-not-the-wall.md) | Scale the overlays, not the wall: a scaled egui `Style`, auto from the screen, `beamUiScale` | Accepted | Keep (egui-only decision) | Done |
+| [0055](0055-pace-shown-frames.md) | Pace shown frames: a small FIFO, one repeat or drop per phase wrap | Accepted (wall check pending) | Keep (egui-only decision) | Done |
 
 ## Suggested port order
 

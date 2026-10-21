@@ -26,6 +26,7 @@ mod logo;
 mod mdns;
 mod metaballs;
 mod os_volume;
+mod pacing;
 mod permissions;
 mod reaction_diffusion;
 mod reference;
