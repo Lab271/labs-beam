@@ -21,8 +21,8 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
-  # macOS and Windows, the two platforms Beam ships on. Not Linux: the camera
-  # and windowing crates need system packages there, and nothing runs on it.
+  # macOS and Windows, the two platforms Beam ships on. Not Linux, with one
+  # exception: the `shaders` job below, which needs Mesa for a GL context.
   # Windows also compiles the vendored, patched nokhwa Media Foundation
   # bindings (vendor/), which nothing else builds.
   #
@@ -62,3 +62,38 @@ jobs:
           else
             cargo build --release --locked --bins --example capture_rate
           fi
+
+  # Compile, link and render every shader (#41, ADR 0028). Beam is never run
+  # on Linux, but Mesa's llvmpipe is a real GL 3.3 core driver that needs no
+  # GPU and no display: an EGL device context on its software device. Without
+  # this a shader type error merges, and the saver silently becomes the DVD
+  # logo on the wall. Test code only: --no-default-features leaves out the
+  # camera, and --bin beam leaves out examples/ (they use nokhwa directly).
+  shaders:
+    name: Shader check (Linux, Mesa llvmpipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: beam
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: System packages
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libasound2-dev libwayland-dev libxkbcommon-dev
+          libegl1 libegl-mesa0 libgl1-mesa-dri
+
+      # The Linux-only context code is not built by the macOS and Windows jobs.
+      - name: Clippy
+        run: cargo clippy --locked --no-default-features --bin beam --tests -- -D warnings
+
+      - name: Compile, link and render every shader
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          BEAM_GL_RENDERER: llvmpipe
+        run: cargo test --locked --no-default-features --bin beam shader_check -- --test-threads=1 --nocapture

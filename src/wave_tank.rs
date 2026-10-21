@@ -210,7 +210,7 @@ void main() {
 
 // ------------------------------------------------------------------ GPU side
 
-struct Programs {
+pub(crate) struct Programs {
     sim: glow::Program,
     display: glow::Program,
     /// For the sim passes, drawn outside the post chain, which binds its own.
@@ -219,7 +219,7 @@ struct Programs {
 
 static GPU: Lazy<Programs> = Lazy::new("Wave Tank");
 
-unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
     unsafe {
         let display_src = display_source();
         let [sim, display] = gl_saver::all_or_none(

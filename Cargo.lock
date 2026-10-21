@@ -444,6 +444,7 @@ dependencies = [
  "cpal",
  "dirs",
  "eframe",
+ "glutin",
  "image",
  "keepawake",
  "nokhwa",

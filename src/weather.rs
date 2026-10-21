@@ -282,7 +282,7 @@ fn paint_readout(painter: &egui::Painter, rect: Rect, line: &str) {
     }
 }
 
-struct Gpu {
+pub(crate) struct Gpu {
     sky: glow::Program,
     drop: glow::Program,
     quads: glow::VertexArray,
@@ -302,7 +302,7 @@ pub fn failed() -> bool {
     matches!(*GPU.lock().unwrap(), State::Failed) || shader_saver::post_failed()
 }
 
-unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
     unsafe {
         let started = std::time::Instant::now();
         let [sky, drop] = gl_saver::all_or_none(

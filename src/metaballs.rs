@@ -41,7 +41,7 @@ const CUTOFF: f32 = 2.0;
 
 static GPU: Lazy<glow::Program> = Lazy::new("Metaballs");
 
-unsafe fn setup(gl: &glow::Context) -> Result<glow::Program, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<glow::Program, String> {
     unsafe { gl_saver::fullscreen(gl, FRAG, "metaballs") }
 }
 

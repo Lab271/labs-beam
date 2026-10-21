@@ -47,6 +47,12 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
 
+# The shader check (src/shader_check.rs) needs a real GL 3.3 core context. On
+# Linux CI that is Mesa's llvmpipe through EGL; glutin is already in the tree
+# through eframe, so this adds no new crate.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+glutin = { version = "0.32.3", default-features = false, features = ["egl"] }
+
 [features]
 default = ["camera"]
 # Real capture devices through nokhwa (AVFoundation / Media Foundation / V4L2).
