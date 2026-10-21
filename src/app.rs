@@ -209,6 +209,8 @@ struct Slot {
     /// screen pixels per texel; decides its mip levels (`gpu_video::mip_levels`).
     /// A `Cell` because painting borrows the app immutably.
     drawn_scale: std::cell::Cell<Option<f32>>,
+    /// Another program holds the card (#75). Outlives reopens, like `health`.
+    in_use: crate::in_use::Episode,
 }
 
 impl Slot {
@@ -226,6 +228,7 @@ impl Slot {
             announced: false,
             reference: reference::Debounce::default(),
             drawn_scale: std::cell::Cell::new(None),
+            in_use: crate::in_use::Episode::default(),
         };
         slot.attach(device, ctx, now);
         slot
@@ -909,10 +912,17 @@ impl Beam {
         }
     }
 
+    /// Is this device present and enabled?
+    fn device_wanted(&self, id: &str) -> bool {
+        self.devices.iter().any(|d| d.id == id) && self.settings.is_enabled(id)
+    }
+
     /// Does this half show the NO SIGNAL board?
     ///
     /// As in Electron: forced, no input, a missing or disabled device, or a
-    /// device that cannot be opened. **Not** a dark, stalled or frameless
+    /// device that cannot be opened -- or, here, one another program holds
+    /// (#75: the board says IN USE; the screensaver delay and the DOWN clock
+    /// treat it like `OpenFailed`). **Not** a dark, stalled or frameless
     /// stream -- those are reopened by the health policy and stay black
     /// meanwhile; only reference detection (ADR 0014, `detect_references`) turns a
     /// live-but-dark card into the board.
@@ -924,7 +934,7 @@ impl Beam {
         if !self.devices.iter().any(|d| &d.id == id) || !self.settings.is_enabled(id) {
             return true;
         }
-        self.slots.get(id).is_some_and(|slot| slot.health.status() == Status::OpenFailed || slot.reference.no_signal)
+        self.slots.get(id).is_some_and(|slot| slot_no_signal(slot, true))
     }
 
     /// Every 1.6 s, hand each on-screen device that has references to the
@@ -1268,9 +1278,11 @@ impl Beam {
             if self.side_no_signal(i) && dip.fading().is_none() {
                 let since = *self.board_since[i].get_or_insert(now);
                 let down = self.down_since[i].map(|t| now.saturating_duration_since(t));
-                let rows = screensaver::board_rows(&self.label_of(self.sides[i].as_ref()), down);
+                let in_use = self.sides[i].as_ref().and_then(|id| self.slots.get(id).map(|s| in_use_shown(s, self.device_wanted(id)))).unwrap_or(false);
+                let rows = screensaver::board_rows(&self.label_of(self.sides[i].as_ref()), down, in_use);
                 let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
-                screensaver::paint_split_flap(&clipped, half, &rows, Some(screensaver::PRESENTER_BOOTH),
+                let caption = if in_use { screensaver::IN_USE_CAPTION } else { screensaver::PRESENTER_BOOTH };
+                screensaver::paint_split_flap(&clipped, half, &rows, Some(caption),
                     now.duration_since(since).as_secs_f32());
             } else {
                 self.board_since[i] = None;
@@ -1664,6 +1676,19 @@ fn check_and_hand_over(
     }
 }
 
+/// Is this slot's card held by another program, and its device still there to
+/// be held (#75)? A slot outlives its device, so the episode alone is not enough.
+fn in_use_shown(slot: &Slot, wanted: bool) -> bool {
+    wanted && slot.in_use.active()
+}
+
+/// Does this slot put the NO SIGNAL board up: it cannot be opened, another
+/// program holds it, or the picture matches a no-signal reference.
+/// `wanted`: the device is present and enabled.
+fn slot_no_signal(slot: &Slot, wanted: bool) -> bool {
+    slot.health.status() == Status::OpenFailed || slot.reference.no_signal || in_use_shown(slot, wanted)
+}
+
 /// One health sample for a device: feed the policy, log it per side, and
 /// close the device for a reopen when the policy says so. A reopen returns the
 /// stream, already taken out of the slot, for the caller to hand to the sweep.
@@ -1683,12 +1708,23 @@ fn check_health(
         Some(e) if frame.is_none() => {
             if slot.health.status() != Status::OpenFailed {
                 slot.health.open_failed(now, &e);
+                // The capture thread stays quiet about a card held elsewhere;
+                // say it once per episode, with the raw error as evidence.
+                if let Some(crate::in_use::Event::Started) = slot.in_use.failed(crate::in_use::classify(&e), now) {
+                    let s = (slot.health.decide(now).wait_ms / 1000.0).round();
+                    log_warn!("[Video] {label}: in use by another program (Electron's Input Viewer? OBS?); retrying, next attempt in {s} s ({e})");
+                }
             }
         }
         Some(_) => {
             slot.health.sample(Sample { frames: frame.map(|f| f.seq), ended: true, stats: None }, now);
         }
         None => {
+            if frame.is_some()
+                && let Some(crate::in_use::Event::Ended { ms }) = slot.in_use.opened(now)
+            {
+                log_info!("[Video] {label}: free again after {:.0} s", ms / 1000.0);
+            }
             // One thumbnail serves both the flatness check and the crop, as
             // in Electron since #314.
             let (tw, th) = HEALTH_THUMB;
@@ -1707,6 +1743,13 @@ fn check_health(
                 }
             }
         }
+    }
+    // An attempt that got past opening but delivers nothing is not "in use"
+    // any more: say what it is instead (ADR 0019).
+    if matches!(slot.health.status(), Status::NoFrames | Status::Stalled | Status::Ended)
+        && let Some(crate::in_use::Event::Ended { ms }) = slot.in_use.cleared(now)
+    {
+        log_info!("[Video] {label}: no longer in use by another program after {:.0} s, but {}", ms / 1000.0, slot.health.status().name());
     }
     let info = slot.health.info();
     let described = describe_health(&info, frame);
@@ -2130,6 +2173,77 @@ mod tests {
         // The sweep holds the device, even far later, until it reaps the thread.
         assert!(sweep.busy("mock-input-1", 12_000.0));
         reap_until_free(&mut sweep, "mock-input-1", 3000.0, 3500.0);
+    }
+
+    use crate::settings_status::InputState;
+    use settings_ui::slot_state;
+
+    fn failed_slot(fault: capture::MockFault) -> Slot {
+        let device = capture::mock_devices(1, None, Some(fault), None).remove(0);
+        let slot = Slot::open(&device, &egui::Context::default(), 0.0);
+        let started = Instant::now();
+        while slot.stream.as_ref().is_some_and(|s| s.error().is_none()) {
+            assert!(started.elapsed().as_secs() < 2, "the mock never failed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        slot
+    }
+
+    #[test]
+    fn a_busy_card_is_in_use_across_reopens() {
+        let mut slot = failed_slot(capture::MockFault::Busy);
+        let sides: &[&str] = &["left"];
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        assert!(!slot.in_use.active());
+        check(&mut slot, 0.0);
+        assert!(slot.in_use.active());
+        assert!(slot_no_signal(&slot, true));
+        check(&mut slot, 2000.0);
+        assert!(slot.stream.is_none(), "the reopen closes the stream");
+        assert!(slot.in_use.active(), "the episode outlives the stream");
+        reap_until_free(&mut sweep, "mock-input-1", 3000.0, 3500.0);
+        let device = capture::mock_devices(1, None, Some(capture::MockFault::Busy), None).remove(0);
+        slot.attach(&device, &egui::Context::default(), 3500.0);
+        assert!(slot.in_use.active(), "attach must not end the episode");
+        assert!(slot_no_signal(&slot, true), "the board stays up through Opening");
+        assert_eq!(slot_state(&slot, true), InputState::InUse);
+    }
+
+    #[test]
+    fn a_failed_open_for_another_reason_is_not_in_use() {
+        let mut slot = failed_slot(capture::MockFault::Fail);
+        let sides: &[&str] = &["left"];
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        check_and_hand_over("mock-input-1", &mut slot, &mut sweep, None, 0.0, (sides, "Mock"), false, false);
+        assert!(!slot.in_use.active());
+        assert!(slot_no_signal(&slot, true), "still the plain NO SIGNAL board");
+        assert!(matches!(slot_state(&slot, true), InputState::Failed(_)));
+    }
+
+    #[test]
+    fn an_attempt_that_opens_but_delivers_nothing_ends_the_episode() {
+        let mut slot = running_slot("mock-input-1");
+        slot.in_use.failed(Some(crate::in_use::Problem::InUse), 0.0);
+        let sides: &[&str] = &["left"];
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, false);
+        check(&mut slot, 1000.0);
+        assert!(slot.in_use.active(), "still opening");
+        check(&mut slot, 20_000.0);
+        assert_eq!(slot.health.status(), Status::NoFrames);
+        assert!(!slot.in_use.active());
+        assert_ne!(slot_state(&slot, true), InputState::InUse, "the policy reopens it, so Settings says Reopening");
+    }
+
+    #[test]
+    fn a_vanished_device_is_not_shown_as_in_use() {
+        let mut slot = running_slot("mock-input-1");
+        slot.in_use.failed(Some(crate::in_use::Problem::InUse), 0.0);
+        assert!(in_use_shown(&slot, true));
+        assert!(!in_use_shown(&slot, false));
+        assert!(!slot_no_signal(&slot, false));
+        assert_ne!(slot_state(&slot, false), InputState::InUse);
     }
 
     #[test]

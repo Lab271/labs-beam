@@ -15,7 +15,7 @@
 //! | `--mock-shape=W:H` | Prototype only: mock inputs letterboxed at that shape inside pure black, as the cards fit a source of another shape -- to watch cropping (ADR 0015). |
 //! | `--weather-state=N\|LABEL` | Prototype only: Weather shows a canned reading from `weather_states.rs` -- by index, label, or a label prefix only one state has, such as `snow` -- instead of the live one, so rain, snow, fog and night can be reviewed. Electron does this with the preview's A key. |
 //! | `--window=WxH` | Prototype only: the window's starting size in points instead of 1500x500 -- to look at a saver at wall scale (`--window=3000x600` is 6000x1200 pixels on a Retina Mac). |
-//! | `--mock-fault=dark\|stall\|fail` | Prototype only: the last mock input goes dark, stalls after 10 s, or fails to open -- to watch the health policy reopen it. |
+//! | `--mock-fault=dark\|stall\|fail\|busy` | Prototype only: the last mock input goes dark, stalls after 10 s, fails to open, or fails as a card another program holds does (#75) -- to watch the health policy reopen it. |
 //! | `--developer` | Prototype only: developer mode on for this run (`developer.rs` lists what it unlocks), whatever settings.json says and without writing it. Honoured on real runs too. `--artnet-url` implies it. |
 //! | `--fullscreen` / `--windowed` | Prototype only: start fullscreen and borderless, or in a window, whatever the build. An installed copy starts fullscreen with no flags (ADR 0004). |
 //! | `--ui-scale=N\|auto` | The overlay UI's size for this run, 0.5-3 (ADR 0054), over `beamUiScale` in settings.json. Honoured on real runs, never written, and not a test run: settings are still saved. |
@@ -131,6 +131,7 @@ where
                 "dark" => flags.mock_fault = Some(MockFault::Dark),
                 "stall" => flags.mock_fault = Some(MockFault::Stall),
                 "fail" => flags.mock_fault = Some(MockFault::Fail),
+                "busy" => flags.mock_fault = Some(MockFault::Busy),
                 _ => flags.unrecognised.push(arg.to_owned()),
             },
             ("--artnet-url", Some(v)) if !v.is_empty() => {
@@ -247,6 +248,7 @@ mod tests {
         let f = parse(["--mock-fault=stall"]);
         assert_eq!(f.mock_fault, Some(MockFault::Stall));
         assert_eq!(f.mock, Some(2));
+        assert_eq!(parse(["--mock-fault=busy"]).mock_fault, Some(MockFault::Busy));
         assert_eq!(parse(["--mock-fault=melt"]).unrecognised, ["--mock-fault=melt"]);
     }
 

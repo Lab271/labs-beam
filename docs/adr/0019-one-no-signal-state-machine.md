@@ -52,3 +52,13 @@ is covered; it is separate from `board_since` (the flip animation). The clock
 ticks every second, where Electron updated every 5-9 s. A side with no input
 shows "NO INPUT / NO SIGNAL / DOWN ...". Missing: keeping the clock across a
 twin side (moot with one session per device).
+
+A card another program holds (#75) is a fourth way in: the capture thread fails
+with a Media Foundation HRESULT such as 0xC00D3704, `in_use::classify` names it,
+and the half shows "IN USE" with its own caption instead of "NO SIGNAL". The
+reopen schedule is unchanged; the log gets one `[Video]` line per episode, not
+per retry (the `[Health]` lines still carry the raw error each attempt, ADR
+0044). The episode ends at the first frame, or when an attempt opens but
+delivers nothing. 0xC00D3704 can also come from Beam's own stuck handle (a
+thumbnail close that gave up), so the wording is a best guess that is right on
+a wall where Electron runs beside Beam.
