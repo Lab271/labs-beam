@@ -154,7 +154,7 @@ pub fn seed_points(rng: &mut Rng, side: i32) -> Vec<f32> {
 
 // ------------------------------------------------------------------ GPU side
 
-struct Programs {
+pub(crate) struct Programs {
     sim: glow::Program,
     fade: glow::Program,
     draw: glow::Program,
@@ -166,7 +166,7 @@ struct Programs {
 
 static GPU: Lazy<Programs> = Lazy::new("Strange Attractor");
 
-unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
     unsafe {
         let [sim, fade, draw, copy] = gl_saver::all_or_none(
             [

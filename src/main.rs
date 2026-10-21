@@ -34,6 +34,8 @@ mod review;
 mod screensaver;
 mod settings;
 mod shader_saver;
+#[cfg(test)]
+mod shader_check;
 mod settings_status;
 mod shortcuts;
 mod single_instance;

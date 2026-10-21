@@ -23,7 +23,7 @@ const FRAG: &str = include_str!("../shaders/voronoi.frag");
 
 static GPU: Lazy<glow::Program> = Lazy::new("Voronoi");
 
-unsafe fn setup(gl: &glow::Context) -> Result<glow::Program, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<glow::Program, String> {
     unsafe { gl_saver::fullscreen(gl, FRAG, "voronoi") }
 }
 
