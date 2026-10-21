@@ -194,6 +194,8 @@ struct Slot {
     reopen_at: Option<f64>,
     texture: Option<VideoTexture>,
     shown_seq: u64,
+    /// Which pending frame to show on each refresh (ADR 0055).
+    pacer: crate::pacing::Pacer,
     /// Outlives the stream across reopens, so the backoff backs off.
     health: StreamHealth,
     next_sample: f64,
@@ -221,6 +223,7 @@ impl Slot {
             reopen_at: None,
             texture: None,
             shown_seq: 0,
+            pacer: crate::pacing::Pacer::new(crate::pacing::enabled()),
             health: StreamHealth::new(),
             next_sample: 0.0,
             stats: RenderStats::new(),
@@ -239,6 +242,7 @@ impl Slot {
         self.stream = Some(Stream::open(device, ctx.clone()));
         self.reopen_at = None;
         self.shown_seq = 0;
+        self.pacer = crate::pacing::Pacer::new(crate::pacing::enabled());
         self.stats = RenderStats::new();
         self.health.opened(now);
         self.next_sample = now + health_limits::SAMPLE_MS;
@@ -354,7 +358,19 @@ pub struct Beam {
     /// not), summed and counted since `ui_frames` started; and its mean.
     ui_busy: (Duration, u32),
     ui_busy_ms: f32,
-    report_count: u64,
+    /// Intervals between the last 120 `ui()` calls (ms): the median is the
+    /// honest figure for the display's refresh.
+    ui_intervals: std::collections::VecDeque<f32>,
+    /// The last refresh rate logged, in millihertz, and when to look again.
+    display_hz: Option<(u32, String)>,
+    display_check: Instant,
+    /// `BEAM_PACING` allows pacing, read once.
+    pacing_env: bool,
+    /// ui() runs about once per display refresh, so pacing can work
+    /// (`pacing::Gate`); re-judged every second.
+    pacing_gate: crate::pacing::Gate,
+    /// The median ui() interval last judged (ms).
+    ui_median_ms: Option<f32>,
     /// Origin of the millisecond clock the health policy runs on.
     epoch: Instant,
     /// When the last 10-minute `[Health]` summary was written (ms).
@@ -466,7 +482,12 @@ impl Beam {
             ui_frames: (0, Instant::now()),
             ui_busy: (Duration::ZERO, 0),
             ui_busy_ms: 0.0,
-            report_count: 0,
+            ui_intervals: std::collections::VecDeque::new(),
+            display_hz: None,
+            display_check: Instant::now(),
+            pacing_env: crate::pacing::enabled(),
+            pacing_gate: crate::pacing::Gate::default(),
+            ui_median_ms: None,
             epoch: Instant::now(),
             last_health_summary: 0.0,
             audio: None,
@@ -736,9 +757,64 @@ impl Beam {
         }
     }
 
+    /// Every 10 s, once and on change: what the OS says the display refreshes
+    /// at. Beside the measured `ui interval` in the `[Render]` line it shows
+    /// whether the wall's 60 Hz is really 59.94 (ADR 0055).
+    fn log_display_rate(&mut self, frame: &eframe::Frame) {
+        let now = Instant::now();
+        if now < self.display_check {
+            return;
+        }
+        self.display_check = now + Duration::from_secs(10);
+        let monitor = frame.winit_window().and_then(|w| w.current_monitor());
+        let Some(mhz) = monitor.as_ref().and_then(|m| m.refresh_rate_millihertz()) else { return };
+        let name = monitor.and_then(|m| m.name()).unwrap_or_else(|| "unknown".into());
+        if self.display_hz.as_ref() != Some(&(mhz, name.clone())) {
+            log_info!("[Render] display {name}: {:.3} Hz (reported)", f64::from(mhz) / 1000.0);
+            self.display_hz = Some((mhz, name));
+        }
+    }
+
+    /// The display's refresh period as the OS reports it.
+    fn refresh_period_ms(&self) -> Option<f32> {
+        // Without it the measured ui() interval would stand in, but that is
+        // what is being judged; the source's interval is used by the gate.
+        self.display_hz.as_ref().map(|(mhz, _)| 1_000_000.0 / *mhz as f32)
+    }
+
+    /// Every second: does ui() run once per refresh (`pacing::Gate`)?
+    /// Logs once per change.
+    fn judge_pacing(&mut self) {
+        if !self.pacing_env || self.ui_intervals.len() < 30 {
+            return;
+        }
+        let source_ms = self.slots.values().filter_map(|s| s.stats.last).map(|r| r.source_fps).filter(|f| *f > 1.0).map(|f| 1000.0 / f).reduce(f32::min);
+        let refresh_ms = self.refresh_period_ms();
+        let period = crate::pacing::reference_period(refresh_ms, source_ms);
+        let v: Vec<f32> = self.ui_intervals.iter().copied().collect();
+        let Some(ui_ms) = crate::pacing::representative_interval(&v, period) else { return };
+        self.ui_median_ms = Some(ui_ms);
+        let before = self.pacing_gate.on();
+        if self.pacing_gate.judge(ui_ms, period) != before {
+            if self.pacing_gate.on() {
+                log_info!("[Render] pacing on");
+            } else {
+                let against = match (refresh_ms, source_ms) {
+                    (Some(r), _) => format!("display {:.1} Hz", 1000.0 / r),
+                    (None, Some(src)) => format!("source {:.1} fps (display rate unknown)", 1000.0 / src),
+                    (None, None) => "display rate unknown".to_owned(),
+                };
+                log_info!("[Render] pacing off: ui runs at {:.1} Hz, {against}", 1000.0 / ui_ms);
+            }
+        }
+    }
+
     fn update_frames(&mut self, ctx: &egui::Context, eframe_frame: &mut eframe::Frame) {
         let now = Instant::now();
         let forced = self.flags.no_signal;
+        let pacing_on = crate::pacing::pacing_active(self.pacing_env, self.pacing_gate.on());
+        // For counting repeats: the OS-reported period, else what ui() measures.
+        let repeat_period = self.refresh_period_ms().or(self.ui_median_ms);
         // Picker tiles and the settings' input list draw these textures at
         // ~1/30 size: the whole chain. Otherwise as many levels as the last
         // paint drew each input small; never drawn yet, the whole chain.
@@ -752,9 +828,36 @@ impl Beam {
         for (id, slot) in &mut self.slots {
             let Some(stream) = &slot.stream else { continue };
             let frame = stream.latest();
-            let fresh = frame.as_ref().filter(|f| f.seq != slot.shown_seq);
             // While frozen, keep sampling health but stop updating the picture.
-            if let Some(f) = fresh.filter(|_| !self.frozen && !forced) {
+            let live = !self.frozen && !forced;
+            // The paced pick: one of the few newest frames, not just the
+            // newest (ADR 0055). `drops` of the ones passed over were dropped
+            // on purpose.
+            let mut chosen: Option<(std::sync::Arc<capture::Frame>, u64)> = None;
+            slot.pacer.set_enabled(pacing_on);
+            if live {
+                let pending = stream.newer_than(slot.shown_seq);
+                let n = pending.len();
+                match slot.pacer.pick(ctx.cumulative_frame_nr(), n) {
+                    crate::pacing::Pick::Show(i) => {
+                        if i + 1 < n {
+                            // Frames left over: a pass at the very next
+                            // refresh must show one, not wait for an arrival
+                            // (ADR 0055; a delay here disables pacing).
+                            match crate::pacing::LEFTOVER_REPAINT_MS {
+                                0 => ctx.request_repaint(),
+                                ms => ctx.request_repaint_after(Duration::from_millis(ms)),
+                            }
+                        }
+                        chosen = pending.into_iter().nth(i).map(|f| (f, crate::pacing::deliberate_drops(n, i)));
+                    }
+                    // Repeats are counted per stats window, from time.
+                    crate::pacing::Pick::Repeat | crate::pacing::Pick::Hold => {}
+                }
+            }
+            let drops = chosen.as_ref().map_or(0, |c| c.1);
+            let shown = chosen.map(|c| c.0);
+            if let Some(f) = shown.as_ref() {
                 let image = match &f.pixels {
                     // The Arc is handed over as is: no copy, no conversion here.
                     capture::Pixels::Rgba(image) => Some(image.clone()),
@@ -813,20 +916,25 @@ impl Beam {
                 if let Some(t) = &slot.texture {
                     self.stills.insert(id.clone(), t.clone());
                 }
-                slot.stats.shown(now, f.seq, slot.shown_seq, f.captured_at);
+                slot.stats.shown(now, f.seq, slot.shown_seq, f.captured_at, drops);
             }
-            if let Some(report) = slot.stats.tick(now) {
-                self.report_count += 1;
+            if let Some(report) = slot.stats.tick(now, repeat_period) {
                 // Every 5s in the log, so a run can be judged without
                 // watching it.
-                if self.flags.hud && self.report_count.is_multiple_of(5) {
+                if self.flags.hud && slot.stats.reports.is_multiple_of(5) {
+                    let w = slot.stats.take_log();
+                    let delay = w.delay_ms.map_or_else(String::new, |(lo, hi)| format!(" · delay {lo:.0}-{hi:.0} ms"));
+                    let mut ui_ms: Vec<f32> = self.ui_intervals.iter().copied().collect();
+                    let interval = crate::render_stats::median(&mut ui_ms).map_or_else(String::new, |m| format!(" · ui interval {m:.2} ms"));
                     let size = frame.as_ref().map_or((0, 0), |f| (f.width(), f.height()));
                     let mips = self.gpu_textures.get(id).map_or_else(String::new, |t| format!(" · mips {}", t.levels()));
-                    log_info!("[Render] {} {}x{}: {}{mips} · ui {:.0} fps, {:.1} ms in ui() · {} skipped in total",
-                        short_id(id), size.0, size.1, report.line(), self.ui_fps, self.ui_busy_ms, slot.stats.total_skipped);
+                    log_info!("[Render] {} {}x{}: {}{mips} · ui {:.0} fps, {:.1} ms in ui(){interval} · last 5 s: skipped/5s {} · repeated/5s {} · dropped/5s {}{delay} · {} skipped in total",
+                        short_id(id), size.0, size.1, report.line(), self.ui_fps, self.ui_busy_ms, w.skipped, w.repeats, w.drops, slot.stats.total_skipped);
                 }
             }
-            if let Some(f) = fresh {
+            // Frozen: follow the newest frame, so no backlog builds up behind
+            // the freeze and unfreezing shows the live picture.
+            if let Some(f) = shown.as_ref().or(frame.as_ref().filter(|_| !live)) {
                 slot.shown_seq = f.seq;
             }
         }
@@ -1845,7 +1953,8 @@ fn panel_frame(s: f32) -> egui::Frame {
         .outer_margin(8.0 * s)
 }
 
-/// The `--hud` text: always two lines, so it fits a half of a 1500 pt window.
+/// The `--hud` text: two lines, three once a report exists (the pacer's
+/// repeated/dropped), so it fits a half of a 1500 pt window.
 /// Line 1 is the size and the rates, line 2 the costs, mips and the UI's own timing.
 fn hud_text(size: (usize, usize), report: Option<&Report>, mips: Option<u32>, ui_fps: f32, ui_ms: f32) -> String {
     let first = match report {
@@ -1856,7 +1965,10 @@ fn hud_text(size: (usize, usize), report: Option<&Report>, mips: Option<u32>, ui
     second.extend(report.and_then(Report::costs));
     second.extend(mips.map(|m| format!("mips {m}")));
     second.push(format!("ui {ui_fps:.0} fps {ui_ms:.1} ms"));
-    format!("{first}\n{}", second.join(" · "))
+    match report {
+        Some(r) => format!("{first}\n{}\n{}", r.pacing(), second.join(" · ")),
+        None => format!("{first}\n{}", second.join(" · ")),
+    }
 }
 
 /// Wraps at `max_width` as a backstop, so a line never runs past its half.
@@ -1965,8 +2077,9 @@ impl eframe::App for Beam {
     /// at first, and a covered window simply stopped recovering its cards --
     /// found by `--mock-fault` with the window behind others. On the wall any
     /// window over the app (an update prompt, say) would have done the same.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.window_check.tick(ctx, Instant::now());
+        self.log_display_rate(frame);
         self.poll_devices(ctx);
         // One clock reading for both, so they agree on who is busy.
         let now = self.now_ms();
@@ -2007,8 +2120,16 @@ impl eframe::App for Beam {
             self.ui_frames = (0, now);
             self.ui_busy_ms = self.ui_busy.0.as_secs_f32() * 1000.0 / self.ui_busy.1.max(1) as f32;
             self.ui_busy = (Duration::ZERO, 0);
+            self.judge_pacing();
         }
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
+        // Only intervals between flowing frames say anything about vsync.
+        if dt < 0.1 {
+            if self.ui_intervals.len() >= 120 {
+                self.ui_intervals.pop_front();
+            }
+            self.ui_intervals.push_back(dt * 1000.0);
+        }
         self.last_frame = now;
 
         let rect = ui.max_rect();
@@ -2121,24 +2242,25 @@ mod tests {
     }
 
     #[test]
-    fn hud_puts_timing_on_a_second_line_for_every_input() {
-        let mut r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 0, delay_ms: 1.0, upload_ms: None, gpu_ms: None };
+    fn hud_puts_timing_below_the_rates_for_every_input() {
+        let mut r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 0, repeats: 0, drops: 0, delay_ms: 1.0, upload_ms: None, gpu_ms: None };
         let t = super::hud_text((1280, 720), Some(&r), None, 60.0, 3.0);
         let lines: Vec<&str> = t.lines().collect();
-        assert_eq!(lines.len(), 2, "{t}");
-        assert!(lines[1].starts_with("ui "), "{t}");
+        assert_eq!(lines.len(), 3, "{t}");
+        assert_eq!(lines[1], "repeated 0 · dropped 0", "{t}");
+        assert!(lines[2].starts_with("ui "), "{t}");
         r.upload_ms = Some(1.0);
         r.gpu_ms = Some(2.0);
         let t = super::hud_text((3840, 2160), Some(&r), Some(1), 60.0, 3.0);
         let lines: Vec<&str> = t.lines().collect();
-        assert_eq!(lines.len(), 2, "{t}");
-        assert!(lines[1].starts_with("upload ") && lines[1].contains("mips 1"), "{t}");
+        assert_eq!(lines.len(), 3, "{t}");
+        assert!(lines[2].starts_with("upload ") && lines[2].contains("mips 1"), "{t}");
         assert_eq!(super::hud_text((0, 0), None, None, 60.0, 3.0).lines().count(), 2);
     }
 
     #[test]
     fn hud_lines_fit_half_a_1500_point_window() {
-        let r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 9999, delay_ms: 999.9, upload_ms: Some(99.9), gpu_ms: Some(99.9) };
+        let r = crate::render_stats::Report { source_fps: 60.0, shown_fps: 60.0, skipped: 9999, repeats: 9999, drops: 9999, delay_ms: 999.9, upload_ms: Some(99.9), gpu_ms: Some(99.9) };
         let t = super::hud_text((3840, 2160), Some(&r), Some(12), 120.0, 99.9);
         for l in t.lines() {
             assert!(l.chars().count() <= 80, "{} chars: {l}", l.chars().count());

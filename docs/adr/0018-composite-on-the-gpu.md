@@ -73,3 +73,7 @@ upload). Mipmaps stay: the wall draws 3840x2160 at 1200/2160 = 0.56, where
 this ADR measured moiré without them. Only as many levels are generated as
 the smallest draw needs (`gpu_video::mip_levels`): one on the wall, none at
 0.9 and up, the whole chain while picker tiles are open.
+
+**Pacing (#66).** Which captured frame reaches the texture at each refresh is
+decided by a small FIFO and a pacing policy, not by "the newest"
+([0055](0055-pace-shown-frames.md)).
