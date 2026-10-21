@@ -37,6 +37,7 @@ beside a real copy.
 | Capture health and reopen backoff | `health.rs` | `stream-health.js` |
 | YUY2 converted on the GPU, 4K60 per card | `gpu_video.rs`, `yuv.rs` | Chromium |
 | Black-bar cropping | `crop.rs` | `content-box.js` |
+| Per-input cropping mode: Saved boxes (default; built-in 5:1 and 16:10 plus boxes saved in Settings > Inputs), Automatic, Off (`beamCropMode`, `beamCropBoxes`) | `crop.rs`, `settings.rs`, `app/settings_ui.rs` | new |
 | No-signal references, compared off the video path | `reference.rs` | `detection-simple.js` |
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
