@@ -277,7 +277,7 @@ impl Steps {
 
 // ------------------------------------------------------------------ GPU side
 
-struct Programs {
+pub(crate) struct Programs {
     param: glow::Program,
     sim: glow::Program,
     display: glow::Program,
@@ -287,7 +287,7 @@ struct Programs {
 
 static GPU: Lazy<Programs> = Lazy::new("Reaction Diffusion");
 
-unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<Programs, String> {
     unsafe {
         let [param, sim, display] = gl_saver::all_or_none(
             [

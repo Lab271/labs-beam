@@ -71,7 +71,7 @@ const NEB_GAIN: f32 = 0.030;
 /// and leaves the dust alone.
 const BLOOM: Bloom = Bloom { threshold: 0.85, knee: 0.35, intensity: 0.55, radius: 1.0 };
 
-struct Gpu {
+pub(crate) struct Gpu {
     nebula: glow::Program,
     star: glow::Program,
     quads: glow::VertexArray,
@@ -79,7 +79,7 @@ struct Gpu {
 
 static GPU: Lazy<Gpu> = Lazy::new("Starfield Warp");
 
-unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
+pub(crate) unsafe fn setup(gl: &glow::Context) -> Result<Gpu, String> {
     unsafe {
         let [nebula, star] = gl_saver::all_or_none(
             [

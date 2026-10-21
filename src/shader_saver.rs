@@ -31,6 +31,16 @@ const DOWN: &str = include_str!("../shaders/post-downsample.frag");
 const UP: &str = include_str!("../shaders/post-upsample.frag");
 const COMPOSITE: &str = include_str!("../shaders/post-composite.frag");
 
+/// The four post-FX programs by name, for the shader check (`shader_check.rs`).
+#[cfg(test)]
+pub(crate) const POST: [(&str, &str); 4] =
+    [("bright", BRIGHT), ("downsample", DOWN), ("upsample", UP), ("composite", COMPOSITE)];
+
+/// Test-only: when `Some`, the next [`Post::run`] reads its HDR scene target
+/// into the vector, right after the scene is drawn and before tonemapping.
+#[cfg(test)]
+pub(crate) static SCENE_PROBE: Mutex<Option<Vec<f32>>> = Mutex::new(None);
+
 /// Same as gl-base.js FRAGMENT_HEADER, desktop dialect.
 const FRAGMENT_HEADER: &str = "#version 330 core
 uniform vec3 iResolution;
@@ -77,7 +87,7 @@ pub struct ShaderSaver {
     bloom: Bloom,
     exposure: f32,
     /// `antialias`: the most samples per pixel it asks for; 0 is one.
-    antialias: u32,
+    pub(crate) antialias: u32,
 }
 
 const fn bloom(threshold: f32, knee: f32, intensity: f32, radius: f32) -> Bloom {
@@ -137,7 +147,7 @@ pub fn supersample_footer(samples: u32) -> String {
 }
 
 /// The full fragment source for a saver at a sample count.
-fn scene_source(saver: &ShaderSaver, samples: u32) -> String {
+pub(crate) fn scene_source(saver: &ShaderSaver, samples: u32) -> String {
     let footer = if samples > 1 { supersample_footer(samples) } else { MAINIMAGE_FOOTER.to_owned() };
     format!("{FRAGMENT_HEADER}{}{footer}", saver.frag)
 }
@@ -473,6 +483,14 @@ impl Post {
                 gl.bind_vertex_array(None);
                 gl.use_program(None);
                 return;
+            }
+
+            #[cfg(test)]
+            if let Some(buf) = SCENE_PROBE.lock().unwrap().as_mut() {
+                buf.resize(w as usize * h as usize * 4, 0.0);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(scene.fbo));
+                gl.read_pixels(0, 0, w, h, glow::RGBA, glow::FLOAT,
+                    glow::PixelPackData::Slice(Some(bytemuck::cast_slice_mut(buf.as_mut_slice()))));
             }
 
             let m0 = self.mips[0];

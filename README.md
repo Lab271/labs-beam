@@ -20,6 +20,7 @@ cargo run --release -- --mock=2 --ui-scale=1.5   # overlay size for this run (Se
 cargo run --release -- --mock=2 --developer     # developer mode for this run: gated features (Art-Net) appear
 cargo run --release -- --mock-fault=stall     # input 2 stalls; watch [Health] reopen it (also dark, fail, busy: a card another program holds)
 cargo test
+cargo test --no-default-features --bin beam shader_check -- --nocapture   # Linux with Mesa only: compile, link and render every shader (CI job `shaders`)
 cargo run --release --example capture_rate -- --list   # how fast do the cards deliver?
 ```
 
