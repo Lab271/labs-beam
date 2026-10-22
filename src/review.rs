@@ -18,7 +18,9 @@
 //! a no-signal reference of the left half's input that long after start, so
 //! reference detection can be checked end to end with `--mock`.
 //! `BEAM_ORPHANED_REFERENCES=1` adds reference sets for devices that are not
-//! connected, to show Settings > Inputs' section for them.
+//! connected, to show Settings > Inputs' section for them. `BEAM_SAVER_SEED=N`
+//! starts every screensaver with seed N (the `[Screensaver] X seed=N` value in
+//! the log), so a before and after screenshot show the same scene.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -35,6 +37,13 @@ pub struct Review {
     pub capture_reference_at: Option<Instant>,
     /// Seed reference sets for devices that are not connected.
     pub orphaned_references: bool,
+    /// Start every screensaver with this seed instead of the clock's.
+    pub saver_seed: Option<u64>,
+}
+
+/// `BEAM_SAVER_SEED`'s value: a seed, or None when unset or not a number.
+fn parse_seed(v: Option<&str>) -> Option<u64> {
+    v.and_then(|v| v.trim().parse().ok())
 }
 
 impl Review {
@@ -50,6 +59,7 @@ impl Review {
                 .and_then(|v| v.parse().ok())
                 .map(|ms| Instant::now() + Duration::from_millis(ms)),
             orphaned_references: std::env::var_os("BEAM_ORPHANED_REFERENCES").is_some(),
+            saver_seed: parse_seed(std::env::var("BEAM_SAVER_SEED").ok().as_deref()),
         })
     }
 
@@ -74,5 +84,17 @@ impl Review {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_seed;
+
+    #[test]
+    fn a_saver_seed_is_a_number() {
+        assert_eq!(parse_seed(Some("123")), Some(123));
+        assert_eq!(parse_seed(Some("x")), None);
+        assert_eq!(parse_seed(None), None);
     }
 }

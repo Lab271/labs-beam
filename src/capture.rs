@@ -172,8 +172,8 @@ impl Stream {
                     // A card held by another program fails on every retry;
                     // the app logs that once per episode (`in_use`). After
                     // frames have flowed (preempted mid-stream) it is news.
-                    let before_any_frame = s.recent.lock().unwrap().is_empty();
-                    if !(before_any_frame && crate::in_use::classify(&e).is_some()) {
+                    let delivered = !s.recent.lock().unwrap().is_empty();
+                    if logs_thread_error(&e, delivered) {
                         log_error!("[Video] {}: {e}", d.label);
                     }
                     *s.error.lock().unwrap() = Some(e);
@@ -314,12 +314,22 @@ fn letterboxed(n: usize, phase: f32, ratio: f64) -> Vec<u8> {
     px
 }
 
+/// The error the busy mock fails with: the wall's own (#75).
+const MOCK_BUSY_ERROR: &str = "Could not capture frame: Hardware MFT failed to start streaming due to lack of hardware resources. (0xC00D3704)";
+
+/// Whether the capture thread logs the error it ended with. A card held by
+/// another program before any frame is the app's to log, once per episode
+/// (`in_use::Episode`); after frames flowed it is news (preempted).
+fn logs_thread_error(error: &str, frame_delivered: bool) -> bool {
+    frame_delivered || crate::in_use::classify(error).is_none()
+}
+
 fn run_mock(n: usize, fault: Option<MockFault>, shape: Option<f64>, shared: &Shared, stop: &AtomicBool, ctx: &egui::Context) -> Result<(), String> {
     if fault == Some(MockFault::Fail) {
         return Err("could not open (--mock-fault=fail)".into());
     }
     if fault == Some(MockFault::Busy) {
-        return Err("Could not capture frame: Hardware MFT failed to start streaming due to lack of hardware resources. (0xC00D3704)".into());
+        return Err(MOCK_BUSY_ERROR.into());
     }
     let period = Duration::from_millis(1000 / MOCK_FPS);
     let start = Instant::now();
@@ -559,4 +569,32 @@ pub fn camera_devices() -> Vec<Device> {
 #[cfg(not(feature = "camera"))]
 fn run_camera(_: &Device, _: &Shared, _: &AtomicBool, _: &egui::Context) -> Result<(), String> {
     Err("built without the `camera` feature".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::in_use::Problem;
+
+    #[test]
+    fn an_in_use_error_before_any_frame_is_left_to_the_app() {
+        assert!(!logs_thread_error(MOCK_BUSY_ERROR, false));
+    }
+
+    #[test]
+    fn an_in_use_error_after_frames_is_logged() {
+        assert!(logs_thread_error(MOCK_BUSY_ERROR, true));
+    }
+
+    #[test]
+    fn any_other_error_is_logged() {
+        for f in [false, true] {
+            assert!(logs_thread_error("could not open (--mock-fault=fail)", f));
+        }
+    }
+
+    #[test]
+    fn the_busy_mock_is_classified_in_use() {
+        assert_eq!(crate::in_use::classify(MOCK_BUSY_ERROR), Some(Problem::InUse));
+    }
 }

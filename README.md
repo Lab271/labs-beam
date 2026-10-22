@@ -138,6 +138,7 @@ Every `BEAM_*` variable there is. The review ones are read only when
 | `BEAM_OPEN=...` | Pins a panel open, since there is no pointer to hover with: `dropdown`, `legend`, `settings` (Inputs), `settings:layout`, `settings:remote`, `settings:screensavers`, `settings:developer`, `settings:artnet` (Inputs unless developer mode is on, as with `--developer`). Any other `settings:...` opens Inputs. |
 | `BEAM_CAPTURE_REFERENCE=MS` | MS after start, captures a no-signal reference of the left half's input, to check detection end to end with `--mock`. Set `BEAM_SCREENSHOT_AFTER` later than this. |
 | `BEAM_ORPHANED_REFERENCES=1` | Any value. Seeds two reference sets for devices that are not connected, to show Settings > Inputs' orphan section. |
+| `BEAM_SAVER_SEED=N` | Start every screensaver with seed N, for same-seed before and after screenshots. Take N from the `[Screensaver] X seed=N` line in the log. |
 | `BEAM_PACING=0` | Any run: show the newest frame only, as before #66, to compare with the paced default ([ADR 0055](docs/adr/0055-pace-shown-frames.md), `src/pacing.rs`). |
 | `BEAM_PBO=0` | Any run, no `BEAM_SCREENSHOT` needed: upload YUY2 without a pixel buffer object, to compare (`src/gpu_video.rs`). |
 | `BEAM_MDNS_NAME`, `BEAM_MDNS_IP` | Only for the ignored test `cargo test live_mdns -- --ignored --nocapture`: the name to resolve (default `space_keyboard.local`) and the IP to expect (`src/mdns.rs`). |
