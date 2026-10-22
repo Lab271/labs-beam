@@ -994,6 +994,10 @@ impl Beam {
         if summary {
             self.last_health_summary = now_ms;
         }
+        // Cards streaming now: the consent store is per program, not per
+        // device, so Beam's own camera use says nothing about a failing card.
+        let live: Vec<String> = self.slots.iter().filter(|(_, s)| s.stream.as_ref().is_some_and(|st| st.latest().is_some())).map(|(id, _)| id.clone()).collect();
+        let sweep_open = self.sweep.current().map(|j| j.id.clone());
         for (id, slot) in &mut self.slots {
             let Some((sides, label)) = who.get(id) else { continue };
             let Some(stream) = &slot.stream else { continue };
@@ -1014,7 +1018,9 @@ impl Beam {
             }
             slot.next_sample = now_ms + health_limits::SAMPLE_MS;
             let crop = (self.settings.crop_mode(id), self.settings.crop_boxes(id));
-            check_and_hand_over(id, slot, &mut self.sweep, frame.as_deref(), now_ms, (sides, label), summary, &crop);
+            let elsewhere = beam_streams_elsewhere(&live, sweep_open.as_deref(), id);
+            let lookup = || if id.starts_with(capture::MOCK_PREFIX) { None } else { crate::consent_store::holder_now(elsewhere) };
+            check_and_hand_over(id, slot, &mut self.sweep, frame.as_deref(), now_ms, (sides, label), summary, &crop, &lookup);
         }
     }
 
@@ -1805,6 +1811,14 @@ fn may_reattach(slot: &Slot, sweep: &mut crate::thumbs::Sweep<Stream>, id: &str,
     slot.stream.is_none() && slot.reopen_at.is_some_and(|t| now >= t) && sweep.claim(id, now)
 }
 
+/// Does Beam have a camera open on a card other than `id`: one of the wall's
+/// streams with frames (`live`), or the thumbnail sweep's open stream? The
+/// consent store is per program, so without this a failure on `id` whose
+/// holder never writes to HKCU would read as "Beam itself" (#78).
+fn beam_streams_elsewhere(live: &[String], sweep_open: Option<&str>, id: &str) -> bool {
+    live.iter().any(|l| l != id) || sweep_open.is_some_and(|s| s != id)
+}
+
 /// [`check_health`], handing a stream it closed for a reopen to the sweep.
 #[allow(clippy::too_many_arguments)]
 fn check_and_hand_over(
@@ -1816,8 +1830,9 @@ fn check_and_hand_over(
     who: (&[&str], &str),
     summary: bool,
     crop: &(CropMode, Vec<SavedBox>),
+    lookup: &dyn Fn() -> Option<crate::consent_store::Holder>,
 ) {
-    if let Some(old) = check_health(id, slot, frame, now, who, summary, crop) {
+    if let Some(old) = check_health(id, slot, frame, now, who, summary, crop, lookup) {
         sweep.close_for_wall(id.to_owned(), old, now);
     }
 }
@@ -1838,6 +1853,7 @@ fn slot_no_signal(slot: &Slot, wanted: bool) -> bool {
 /// One health sample for a device: feed the policy, log it per side, and
 /// close the device for a reopen when the policy says so. A reopen returns the
 /// stream, already taken out of the slot, for the caller to hand to the sweep.
+#[allow(clippy::too_many_arguments)]
 fn check_health(
     id: &str,
     slot: &mut Slot,
@@ -1847,6 +1863,8 @@ fn check_health(
     (sides, label): (&[&str], &str),
     summary: bool,
     (crop_mode, boxes): &(CropMode, Vec<SavedBox>),
+    // Who holds the card; asked once per in-use episode, never per retry.
+    lookup: &dyn Fn() -> Option<crate::consent_store::Holder>,
 ) -> Option<Stream> {
     let Some(stream) = &slot.stream else { return None };
     match stream.error() {
@@ -1858,7 +1876,8 @@ fn check_health(
                 // say it once per episode, with the raw error as evidence.
                 if let Some(crate::in_use::Event::Started) = slot.in_use.failed(crate::in_use::classify(&e), now) {
                     let s = (slot.health.decide(now).wait_ms / 1000.0).round();
-                    log_warn!("[Video] {label}: in use by another program (Electron's Input Viewer? OBS?); retrying, next attempt in {s} s ({e})");
+                    slot.in_use.set_holder(lookup());
+                    log_warn!("{}", crate::in_use::in_use_line(label, slot.in_use.holder(), s, &e));
                 }
             }
         }
@@ -2341,7 +2360,7 @@ mod tests {
         assert!(slot.crop.current().is_some());
         let sides: &[&str] = &["left"];
         let check = |slot: &mut Slot, mode| {
-            check_health("m1", slot, Some(&frame), 0.0, (sides, "Mock"), false, &(mode, boxes.clone()));
+            check_health("m1", slot, Some(&frame), 0.0, (sides, "Mock"), false, &(mode, boxes.clone()), &|| None);
         };
         check(&mut slot, CropMode::Off);
         assert!(slot.crop.current().is_none(), "Off drops the crop");
@@ -2370,7 +2389,7 @@ mod tests {
         }
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()), &|| None);
         check(&mut slot, 0.0);
         assert!(slot.stream.is_some());
         check(&mut slot, 2000.0);
@@ -2400,7 +2419,7 @@ mod tests {
         let mut slot = failed_slot(capture::MockFault::Busy);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()), &|| None);
         assert!(!slot.in_use.active());
         check(&mut slot, 0.0);
         assert!(slot.in_use.active());
@@ -2413,7 +2432,48 @@ mod tests {
         slot.attach(&device, &egui::Context::default(), 3500.0);
         assert!(slot.in_use.active(), "attach must not end the episode");
         assert!(slot_no_signal(&slot, true), "the board stays up through Opening");
-        assert_eq!(slot_state(&slot, true), InputState::InUse);
+        assert_eq!(slot_state(&slot, true), InputState::InUse(None));
+    }
+
+    #[test]
+    fn the_holder_is_looked_up_once_per_episode() {
+        use crate::consent_store::Holder;
+        let calls = std::cell::Cell::new(0);
+        let lookup = || {
+            calls.set(calls.get() + 1);
+            Some(Holder::Programs(vec!["X".into()]))
+        };
+        let mut slot = failed_slot(capture::MockFault::Busy);
+        let sides: &[&str] = &["left"];
+        let mut sweep = crate::thumbs::Sweep::<Stream>::new();
+        let check = |slot: &mut Slot, sweep: &mut crate::thumbs::Sweep<Stream>, now| {
+            check_and_hand_over("mock-input-1", slot, sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()), &lookup)
+        };
+        check(&mut slot, &mut sweep, 0.0);
+        check(&mut slot, &mut sweep, 2000.0);
+        assert!(slot.stream.is_none(), "the reopen closes the stream");
+        reap_until_free(&mut sweep, "mock-input-1", 3000.0, 3500.0);
+        let device = capture::mock_devices(1, None, Some(capture::MockFault::Busy), None).remove(0);
+        slot.attach(&device, &egui::Context::default(), 3500.0);
+        let started = Instant::now();
+        while slot.stream.as_ref().is_some_and(|s| s.error().is_none()) {
+            assert!(started.elapsed().as_secs() < 2, "the mock never failed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        check(&mut slot, &mut sweep, 3500.0);
+        assert_eq!(slot.health.status(), Status::OpenFailed, "the second attempt failed too");
+        assert_eq!(calls.get(), 1, "once per episode, not per retry");
+        assert_eq!(slot_state(&slot, true), InputState::InUse(Some("X".into())));
+    }
+
+    #[test]
+    fn beam_streaming_elsewhere_counts_the_wall_and_the_sweep() {
+        let live = vec!["a".to_owned()];
+        assert!(beam_streams_elsewhere(&live, None, "b"), "card A streams while B fails");
+        assert!(!beam_streams_elsewhere(&live, None, "a"), "its own stream is not elsewhere");
+        assert!(!beam_streams_elsewhere(&[], None, "b"));
+        assert!(beam_streams_elsewhere(&[], Some("c"), "b"), "the sweep holds card C");
+        assert!(!beam_streams_elsewhere(&[], Some("b"), "b"));
     }
 
     #[test]
@@ -2421,7 +2481,7 @@ mod tests {
         let mut slot = failed_slot(capture::MockFault::Fail);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        check_and_hand_over("mock-input-1", &mut slot, &mut sweep, None, 0.0, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
+        check_and_hand_over("mock-input-1", &mut slot, &mut sweep, None, 0.0, (sides, "Mock"), false, &(CropMode::Off, Vec::new()), &|| None);
         assert!(!slot.in_use.active());
         assert!(slot_no_signal(&slot, true), "still the plain NO SIGNAL board");
         assert!(matches!(slot_state(&slot, true), InputState::Failed(_)));
@@ -2433,13 +2493,13 @@ mod tests {
         slot.in_use.failed(Some(crate::in_use::Problem::InUse), 0.0);
         let sides: &[&str] = &["left"];
         let mut sweep = crate::thumbs::Sweep::<Stream>::new();
-        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()));
+        let mut check = |slot: &mut Slot, now| check_and_hand_over("mock-input-1", slot, &mut sweep, None, now, (sides, "Mock"), false, &(CropMode::Off, Vec::new()), &|| None);
         check(&mut slot, 1000.0);
         assert!(slot.in_use.active(), "still opening");
         check(&mut slot, 20_000.0);
         assert_eq!(slot.health.status(), Status::NoFrames);
         assert!(!slot.in_use.active());
-        assert_ne!(slot_state(&slot, true), InputState::InUse, "the policy reopens it, so Settings says Reopening");
+        assert!(!matches!(slot_state(&slot, true), InputState::InUse(_)), "the policy reopens it, so Settings says Reopening");
     }
 
     #[test]
@@ -2449,7 +2509,7 @@ mod tests {
         assert!(in_use_shown(&slot, true));
         assert!(!in_use_shown(&slot, false));
         assert!(!slot_no_signal(&slot, false));
-        assert_ne!(slot_state(&slot, false), InputState::InUse);
+        assert!(!matches!(slot_state(&slot, false), InputState::InUse(_)));
     }
 
     #[test]

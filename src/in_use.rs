@@ -5,6 +5,8 @@
 //!
 //! Pure, and unit tested. The retry schedule is not touched (ADR 0044).
 
+use crate::consent_store::Holder;
+
 /// What is wrong with a capture card that will not open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
@@ -26,6 +28,17 @@ pub fn classify(error: &str) -> Option<Problem> {
     hit.then_some(Problem::InUse)
 }
 
+/// The once-per-episode `[Video]` line. With a holder it is named (#78);
+/// without, the guess is the one the line always made.
+pub fn in_use_line(label: &str, holder: Option<&Holder>, wait_s: f64, error: &str) -> String {
+    match holder {
+        Some(h) => format!("[Video] {label}: in use by {}; retrying, next attempt in {wait_s} s ({error})", h.describe()),
+        None => format!(
+            "[Video] {label}: in use by another program (Electron's Input Viewer? OBS?); retrying, next attempt in {wait_s} s ({error})"
+        ),
+    }
+}
+
 /// What a state change means for the log.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
@@ -39,6 +52,7 @@ pub enum Event {
 #[derive(Debug, Default)]
 pub struct Episode {
     since: Option<f64>,
+    holder: Option<Holder>,
 }
 
 impl Episode {
@@ -71,7 +85,17 @@ impl Episode {
         self.since.is_some()
     }
 
+    /// Who holds the card, looked up once when the episode starts (#78).
+    pub fn set_holder(&mut self, h: Option<Holder>) {
+        self.holder = h;
+    }
+
+    pub fn holder(&self) -> Option<&Holder> {
+        self.holder.as_ref()
+    }
+
     fn end(&mut self, now: f64) -> Option<Event> {
+        self.holder = None;
         self.since.take().map(|t| Event::Ended { ms: now - t })
     }
 }
@@ -131,6 +155,29 @@ mod tests {
         ep.failed(Some(Problem::InUse), 1000.0);
         assert_eq!(ep.failed(None, 5000.0), Some(Event::Ended { ms: 4000.0 }));
         assert!(!ep.active());
+    }
+
+    #[test]
+    fn the_holder_lives_with_the_episode() {
+        let mut ep = Episode::default();
+        ep.failed(Some(Problem::InUse), 0.0);
+        ep.set_holder(Some(Holder::Beam));
+        assert_eq!(ep.holder(), Some(&Holder::Beam));
+        ep.opened(1000.0);
+        assert_eq!(ep.holder(), None);
+    }
+
+    #[test]
+    fn in_use_line_names_the_holder() {
+        let h = Holder::Programs(vec!["Input Viewer.exe".into()]);
+        assert_eq!(
+            in_use_line("Card", Some(&h), 2.0, "boom"),
+            "[Video] Card: in use by Input Viewer.exe; retrying, next attempt in 2 s (boom)"
+        );
+        assert_eq!(
+            in_use_line("Card", None, 2.0, "boom"),
+            "[Video] Card: in use by another program (Electron's Input Viewer? OBS?); retrying, next attempt in 2 s (boom)"
+        );
     }
 
     #[test]

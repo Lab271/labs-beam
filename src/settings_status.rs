@@ -26,7 +26,8 @@ pub enum InputState {
     /// Closed for a reopen, about to open again.
     Reopening,
     /// Another program holds the card (#75); reopens go on as usual.
-    InUse,
+    /// With the program's name when the consent store knows it (#78).
+    InUse(Option<String>),
     Failed(String),
 }
 
@@ -68,7 +69,8 @@ pub fn input_status(enabled: bool, state: &InputState) -> (Tone, String) {
         InputState::Live { width, height } => (Tone::Ok, format!("Live, {width}x{height}.")),
         InputState::Dark => (Tone::Warn, "On screen, picture is one flat colour. Retrying.".into()),
         InputState::Reopening => (Tone::Warn, "Reopening…".into()),
-        InputState::InUse => (Tone::Warn, "In use by another program. Retrying.".into()),
+        InputState::InUse(Some(n)) => (Tone::Warn, format!("In use by {n}. Retrying.")),
+        InputState::InUse(None) => (Tone::Warn, "In use by another program. Retrying.".into()),
         InputState::Failed(e) => (Tone::Warn, format!("{e}. Retrying.")),
     }
 }
@@ -78,7 +80,7 @@ pub fn input_status(enabled: bool, state: &InputState) -> (Tone, String) {
 pub fn inputs_nav(states: &[(bool, InputState)]) -> (String, Tone) {
     let enabled = states.iter().filter(|(e, _)| *e).count();
     let text = format!("{enabled} of {}", states.len());
-    let failing = states.iter().any(|(e, s)| *e && matches!(s, InputState::Failed(_) | InputState::Dark | InputState::InUse));
+    let failing = states.iter().any(|(e, s)| *e && matches!(s, InputState::Failed(_) | InputState::Dark | InputState::InUse(_)));
     let tone = if states.is_empty() || enabled == 0 || failing { Tone::Warn } else { Tone::Ok };
     (text, tone)
 }
@@ -186,8 +188,12 @@ mod tests {
 
     #[test]
     fn in_use_reads_plainly() {
-        assert_eq!(input_status(true, &InputState::InUse), (Tone::Warn, "In use by another program. Retrying.".into()));
-        assert_eq!(inputs_nav(&[(true, InputState::InUse)]).1, Tone::Warn);
+        assert_eq!(input_status(true, &InputState::InUse(None)), (Tone::Warn, "In use by another program. Retrying.".into()));
+        assert_eq!(inputs_nav(&[(true, InputState::InUse(None))]).1, Tone::Warn);
+        assert_eq!(
+            input_status(true, &InputState::InUse(Some("Input Viewer.exe".into()))),
+            (Tone::Warn, "In use by Input Viewer.exe. Retrying.".into())
+        );
     }
 
     #[test]
