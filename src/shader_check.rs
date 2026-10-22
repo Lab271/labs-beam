@@ -221,6 +221,81 @@ mod tests {
         0..NAMES.iter().position(|n| *n == "DVD Logo").unwrap()
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Run {
+        Pinned,
+        PinnedAgain,
+        Fresh,
+    }
+
+    impl Run {
+        fn label(self) -> &'static str {
+            match self {
+                Run::Pinned => "pinned",
+                Run::PinnedAgain => "pinned again",
+                Run::Fresh => "fresh",
+            }
+        }
+    }
+
+    /// What one render adds to the failures. The "passes now" rule applies to
+    /// the pinned seed only (a fresh seed may pass by luck); only a fresh seed
+    /// gets the BEAM_SHADER_SEED replay line (the pinned one always runs).
+    fn verdict(name: &str, known: Option<&str>, run: Run, seed: u64, report: &PixelReport, size_ok: bool) -> Option<String> {
+        let label = run.label();
+        let replay = if run == Run::Fresh {
+            format!("\n  replay: BEAM_SHADER_SEED={seed} cargo test --no-default-features --bin beam shader_check -- --nocapture")
+        } else {
+            String::new()
+        };
+        match known {
+            None if !size_ok || !report.passes() => Some(format!("{name} (seed {seed}, {label}): {report}{replay}")),
+            Some(_) if !size_ok || !report.rest_ok() => Some(format!("{name} (seed {seed}, {label}): {report}{replay}")),
+            Some(issue) if run == Run::Pinned && report.negative_ok() => Some(format!(
+                "{name} passes now: remove it from KNOWN_NEGATIVE ({issue}) (seed {seed}, {label}): {report}")),
+            _ => None,
+        }
+    }
+
+    fn negative_only() -> PixelReport {
+        let mut px = [-0.01f32, -0.01, -0.01, 1.0].repeat(1000);
+        px.extend(grey(0.5, 1000));
+        pixel_report(&px)
+    }
+
+    #[test]
+    fn a_known_saver_passing_on_the_pinned_seed_must_leave_the_list() {
+        let p = pixel_report(&grey(0.5, 1000));
+        assert!(verdict("X", Some("#1"), Run::Pinned, 1, &p, true).unwrap().contains("remove it from KNOWN_NEGATIVE"));
+    }
+
+    #[test]
+    fn a_known_saver_passing_on_a_fresh_seed_is_not_a_failure() {
+        let p = pixel_report(&grey(0.5, 1000));
+        assert_eq!(verdict("X", Some("#1"), Run::Fresh, 9, &p, true), None);
+    }
+
+    #[test]
+    fn a_known_saver_still_negative_is_quiet() {
+        assert_eq!(verdict("X", Some("#1"), Run::Pinned, 1, &negative_only(), true), None);
+    }
+
+    #[test]
+    fn a_fresh_failure_carries_the_replay_line() {
+        assert!(verdict("X", None, Run::Fresh, 42, &negative_only(), true).unwrap().contains("BEAM_SHADER_SEED=42"));
+    }
+
+    #[test]
+    fn a_pinned_failure_has_no_replay_line() {
+        assert!(!verdict("X", None, Run::Pinned, 1, &negative_only(), true).unwrap().contains("BEAM_SHADER_SEED"));
+    }
+
+    #[test]
+    fn a_wrong_size_fails_even_a_known_saver() {
+        let p = pixel_report(&grey(0.5, 1000));
+        assert!(verdict("X", Some("#1"), Run::Pinned, 1, &p, false).is_some());
+    }
+
     /// Step 2: compile and link everything directly, and report every failure
     /// at once.
     fn compile_everything(gl: &glow::Context) {
@@ -316,22 +391,15 @@ mod tests {
         for index in gl_savers() {
             let known = KNOWN_NEGATIVE.iter().find(|(n, _)| *n == NAMES[index]).map(|(_, issue)| *issue);
             let mut pinned: Option<PixelReport> = None;
-            for (label, seed) in [("pinned", PINNED_SEED), ("pinned again", PINNED_SEED), ("fresh", fresh)] {
+            for (run, seed) in [(Run::Pinned, PINNED_SEED), (Run::PinnedAgain, PINNED_SEED), (Run::Fresh, fresh)] {
                 let hdr = render_scene(&mut painter, index, seed);
                 let report = pixel_report(&hdr);
-                println!("{:<20} seed {seed:<20} ({label}): {report}", NAMES[index]);
-                let replay = format!("replay: BEAM_SHADER_SEED={seed} cargo test --no-default-features --bin beam shader_check -- --nocapture");
+                println!("{:<20} seed {seed:<20} ({}): {report}", NAMES[index], run.label());
                 let size_ok = hdr.len() == (W * H * 4) as usize;
-                match known {
-                    None if !size_ok || !report.passes() => failures.push(format!("{} (seed {seed}, {label}): {report}\n  {replay}", NAMES[index])),
-                    Some(_) if !size_ok || !report.rest_ok() => failures.push(format!("{} (seed {seed}, {label}): {report}\n  {replay}", NAMES[index])),
-                    Some(issue) if report.negative_ok() => failures.push(format!(
-                        "{} passes now: remove it from KNOWN_NEGATIVE ({issue}) (seed {seed}, {label}): {report}", NAMES[index])),
-                    _ => {}
-                }
-                match (label, &pinned) {
-                    ("pinned", _) => pinned = Some(report),
-                    ("pinned again", Some(first)) => assert_eq!(first, &report,
+                failures.extend(verdict(NAMES[index], known, run, seed, &report, size_ok));
+                match (run, &pinned) {
+                    (Run::Pinned, _) => pinned = Some(report),
+                    (Run::PinnedAgain, Some(first)) => assert_eq!(first, &report,
                         "{} is not deterministic: two runs with seed {seed} differ", NAMES[index]),
                     _ => {}
                 }

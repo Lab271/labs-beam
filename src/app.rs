@@ -1173,7 +1173,8 @@ impl Beam {
             return;
         };
         self.last_saver = Some(index);
-        self.saver = Some(Screensaver::new(index, Rng::clock_seed()));
+        let seed = self.review.as_ref().and_then(|r| r.saver_seed).unwrap_or_else(Rng::clock_seed);
+        self.saver = Some(Screensaver::new(index, seed));
         self.saver_started = Instant::now();
     }
 
