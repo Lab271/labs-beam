@@ -22,6 +22,8 @@ on:
       - '.github/workflows/release.yml'
       - 'packaging/**'
       - 'build.rs'
+      - 'about.toml'
+      - 'about.hbs'
       - 'Cargo.toml'
       - 'Cargo.lock'
   workflow_dispatch:
@@ -125,9 +127,39 @@ jobs:
             echo "publish=$PUBLISH"
           } >> "$GITHUB_OUTPUT"
 
+  # THIRD-PARTY-LICENSES.html: the licence texts of every dependency, egui's
+  # fonts (OFL-1.1, Ubuntu Font Licence) and mozjpeg (IJG) included. Their
+  # licences require the text to travel with the binaries (ADR 0050).
+  licenses:
+    name: Third-party licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
+        with:
+          tool: cargo-about@0.9.2
+
+      - name: Generate
+        run: cargo about generate --locked --fail about.hbs -o THIRD-PARTY-LICENSES.html
+
+      - name: Check the fonts and mozjpeg are in it
+        run: |
+          grep -qi 'SIL OPEN FONT LICENSE' THIRD-PARTY-LICENSES.html
+          grep -qi 'Ubuntu Font Licen[cs]e' THIRD-PARTY-LICENSES.html
+          grep -qi 'mozjpeg' THIRD-PARTY-LICENSES.html
+          grep -qi 'Independent JPEG Group' THIRD-PARTY-LICENSES.html
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: third-party-licenses
+          path: THIRD-PARTY-LICENSES.html
+          if-no-files-found: error
+
   build-windows:
     name: Build Windows
-    needs: analyze
+    needs: [analyze, licenses]
     runs-on: windows-latest
     defaults:
       run:
@@ -173,10 +205,17 @@ jobs:
           vpk download http --channel windows --outputDir releases \
             --url "https://github.com/${{ github.repository }}/releases/download/${{ needs.analyze.outputs.last_tag }}/"
 
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: third-party-licenses
+          path: licenses
+
       - name: Pack
         run: |
           mkdir -p publish
           cp target/release/beam.exe publish/
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md publish/
+          cp licenses/THIRD-PARTY-LICENSES.html publish/
           vpk pack \
             --packId "$PACK_ID" \
             --packVersion "${{ needs.analyze.outputs.version }}" \
@@ -209,7 +248,7 @@ jobs:
 
   build-mac:
     name: Build macOS
-    needs: analyze
+    needs: [analyze, licenses]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -251,6 +290,11 @@ jobs:
           fi
           lipo -info beam
 
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: third-party-licenses
+          path: licenses
+
       # Built by hand rather than left to vpk, so Info.plist carries
       # NSCameraUsageDescription and NSMicrophoneUsageDescription. Without
       # them macOS kills the app on first camera or microphone access.
@@ -260,6 +304,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp beam "$APP/Contents/MacOS/"
           cp packaging/icon/icon.icns "$APP/Contents/Resources/icon.icns"
+          cp LICENSE NOTICE THIRD-PARTY-NOTICES.md licenses/THIRD-PARTY-LICENSES.html "$APP/Contents/Resources/"
           sed 's/@VERSION@/${{ needs.analyze.outputs.version }}/g' packaging/macos/Info.plist > "$APP/Contents/Info.plist"
           plutil -lint "$APP/Contents/Info.plist"
           # Ad-hoc signature. Unsigned (D6, ADR 0049: no Developer ID), but Apple silicon will not run an arm64 binary
