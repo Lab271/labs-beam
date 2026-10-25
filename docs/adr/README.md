@@ -113,6 +113,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0054](0054-scale-the-overlays-not-the-wall.md) | Scale the overlays, not the wall: a scaled egui `Style`, auto from the screen, `beamUiScale` | Accepted | Keep (egui-only decision) | Done |
 | [0055](0055-pace-shown-frames.md) | Pace shown frames: a small FIFO, one repeat or drop per phase wrap | Accepted (wall check pending) | Keep (egui-only decision) | Done |
 | [0056](0056-decklink-through-its-own-api.md) | Capture DeckLink inputs through the DeckLink API, not Media Foundation | Accepted | Keep (egui-only decision) | Done |
+| [0057](0057-update-trust.md) | Trust an update as far as the GitHub release; harden the release, not the client | Accepted (unsigned for now); hardening Proposed | Keep (egui-only decision) | Done (record); hardening Not started |
 
 ## Suggested port order
 
