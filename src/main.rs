@@ -35,6 +35,8 @@ mod reference;
 mod remote_key;
 mod render_stats;
 mod review;
+mod saver_gpu;
+mod saver_stats;
 mod screensaver;
 mod settings;
 mod shader_saver;

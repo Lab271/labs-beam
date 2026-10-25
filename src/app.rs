@@ -324,6 +324,11 @@ pub struct Beam {
     saver: Option<Screensaver>,
     saver_on_demand: bool,
     saver_started: Instant,
+    /// `--hud`: frame timing of the running saver, and which saver it is for.
+    saver_stats: crate::saver_stats::SaverStats,
+    saver_gpu: crate::saver_gpu::GpuTimer,
+    /// Every saver's shaders are compiled for the current window size.
+    savers_warm: bool,
     last_saver: Option<usize>,
     /// The Weather saver's poller, for the app's lifetime (ADR 0027), and
     /// the settings it reads at each poll.
@@ -461,6 +466,9 @@ impl Beam {
             saver: None,
             saver_on_demand: false,
             saver_started: Instant::now(),
+            saver_stats: crate::saver_stats::SaverStats::default(),
+            saver_gpu: crate::saver_gpu::GpuTimer::default(),
+            savers_warm: false,
             last_saver: None,
             _weather: weather,
             weather_config,
@@ -1405,11 +1413,42 @@ impl Beam {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         // borderWidth: black bars over both side edges, inset from the content.
+        let full = rect;
         let rect = wall_rect(rect, self.settings.border_width);
 
         if let Some(saver) = &mut self.saver {
             let t = now.duration_since(self.saver_started).as_secs_f32();
+            // --hud: GPU time of the saver's passes, between two callbacks.
+            let timer = self.flags.hud.then(|| self.saver_gpu.clone());
+            if let Some(timer) = timer.clone() {
+                let cb = eframe::egui_glow::CallbackFn::new(move |_, painter| unsafe { timer.begin(painter.gl()) });
+                painter.add(egui::PaintCallback { rect, callback: std::sync::Arc::new(cb) });
+            }
             saver.paint(&painter, rect, t, dt);
+            if let Some(timer) = timer {
+                let cb = eframe::egui_glow::CallbackFn::new(move |_, painter| unsafe { timer.end(painter.gl()) });
+                painter.add(egui::PaintCallback { rect, callback: std::sync::Arc::new(cb) });
+            }
+            if self.flags.hud {
+                // Not while the shaders are still compiling: that hitch is not
+                // the saver's frame time. Per saver run, the key restarts it.
+                if self.savers_warm {
+                    for ms in self.saver_gpu.drain() {
+                        self.saver_stats.gpu(ms);
+                    }
+                    if let Some(r) = self.saver_stats.frame((saver.index, self.saver_started), ui.ctx().cumulative_frame_nr(), now) {
+                        let ppp = ui.ctx().pixels_per_point();
+                        // The drawn rect, not the window: borderWidth insets it.
+                        let size = ((rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32);
+                        log_info!("{}", crate::saver_stats::log_line(saver.name(), saver.seed, &r, size));
+                    }
+                } else {
+                    self.saver_stats.reset();
+                    self.saver_gpu.drain();
+                }
+                let text = crate::saver_stats::hud_text(saver.name(), saver.seed, self.saver_stats.hud_report().as_ref());
+                hud_line(&painter, full.left_top() + vec2(12.0, 12.0), &text, (full.width() - 32.0).max(80.0));
+            }
             if t < 4.0 {
                 badge(&painter, rect.left_bottom() + vec2(16.0, -16.0), Align2::LEFT_BOTTOM, BADGE_BG,
                     &format!("{}  ·  seed {}", saver.name(), saver.seed), 1.0);
@@ -1417,6 +1456,7 @@ impl Beam {
             return;
         }
 
+        self.saver_stats.reset();
         // The halves at `layout_t`: dual at 1, single at 0, sliding between.
         let (l, divider, r) = transition::layout_rects(rect, dual_rects(rect, self.settings.center_gap), self.layout_t);
         let shown = transition::ease(self.layout_t);
@@ -1495,6 +1535,7 @@ impl Beam {
         if px != self.warm_size.0 {
             self.warm_size = (px, now);
             self.warmed = 0;
+            self.savers_warm = false;
             return;
         }
         // The savers that draw their own passes compile once, whatever the
@@ -1515,6 +1556,7 @@ impl Beam {
         }
         self.warmed += 1;
         if self.warmed == total {
+            self.savers_warm = true;
             log_info!("[Screensaver] shaders compiled ahead for {}x{}", px[0], px[1]);
         }
         ctx.request_repaint();
