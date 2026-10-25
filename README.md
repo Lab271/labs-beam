@@ -41,6 +41,7 @@ beside a real copy.
 | No-signal references, compared off the video path | `reference.rs` | `detection-simple.js` |
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
+| Chevron Drift, Iso Lattice, Line Swell: flat vector patterns, no bloom and no tonemap (names provisional) | `shader_saver.rs`, `shaders/` | new |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
 | Voronoi, Metaballs, Reaction Diffusion, Starfield Warp, Wave Tank, Strange Attractor: Electron's GLSL, orchestration in Rust | `voronoi.rs`, `metaballs.rs`, `reaction_diffusion.rs`, `starfield.rs`, `wave_tank.rs`, `strange_attractor.rs`, `gl_saver.rs` | same names `.js` |
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |

@@ -52,7 +52,7 @@ for character); Julia Family and Burning Ship use them. Raymarch's accumulation 
 port. On desktop GL 3.3 float targets are core, so the 8-bit fallback is a
 WebGL concern only.
 
-- The flat-pattern family (#37) needs a per-saver tonemap: the chain always runs ACES (`shader_saver.rs`, `uTonemap`), while flat savers want no tonemap and no bloom passes.
+- The flat-pattern family (#37) has a per-saver tonemap: `ShaderSaver::tonemap`, set on every entry. The emissive five keep `TONEMAP_ACES`; Chevron Drift, Iso Lattice and Line Swell use `TONEMAP_NONE` with bloom intensity exactly 0, which also skips the bloom passes (`bloom_runs`). A test holds both: no tonemap means no bloom.
 - Wave Tank keeps Electron's look (Electron drew it straight to the canvas): `shader_saver::render_flat` runs the chain with tonemap 0, no bloom and exposure 1, and the display shader's output is decoded to linear in a footer, so the chain's gamma returns the original picture.
 - #47: liveries are chosen in linear HDR so they read correctly after ACES.
 - #48: bloom and real motion blur on the DVD Logo would need a separate GL version; the painter stand-in cannot reach the chain.

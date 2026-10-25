@@ -59,6 +59,15 @@ When the port owns the shaders, move them out of JS template literals into
 - #37 and #38 bring the first shaders Beam writes itself: edited in `shaders/` like every shader now (see below), marked as Beam's, with a decided way to share the glsl-lib snippets.
 - Railyard (#38) is a new own-pass saver in the `gl_saver.rs` pattern, on a shared Rust port of Truchet's lattice and union-find.
 
+## Beam's own savers (#37)
+
+The flat-graphic savers (`chevron-drift`, `iso-lattice`, `line-swell`) were
+never in Electron. Their `.frag` files start with `// Beam's own shader (#37)`
+(a test checks it) and copy the few `glsl-lib.js` snippets they need (the
+integer hash) inline, with a comment naming the source: three small copies, no
+Beam-side snippet splicer yet. Line widths are in pixels, scaled like
+`weather::point_scale`.
+
 ## Extraction retired (2026-10, #10)
 
 With Wave Tank and Strange Attractor the owner declared the port of Electron

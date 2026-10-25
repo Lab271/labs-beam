@@ -86,6 +86,10 @@ pub struct ShaderSaver {
     frag: &'static str,
     bloom: Bloom,
     exposure: f32,
+    /// The composite's `uTonemap`: [`TONEMAP_ACES`] for the emissive savers,
+    /// [`TONEMAP_NONE`] for the flat-graphic ones (#37), whose colours must
+    /// come out as written. Set on every entry; the struct literal enforces it.
+    pub(crate) tonemap: i32,
     /// `antialias`: the most samples per pixel it asks for; 0 is one.
     pub(crate) antialias: u32,
 }
@@ -97,15 +101,24 @@ const fn bloom(threshold: f32, knee: f32, intensity: f32, radius: f32) -> Bloom 
 /// Order is the rotation's and the `--screensaver=NAME` lookup's.
 pub const SAVERS: &[ShaderSaver] = &[
     ShaderSaver { name: "Plasma", frag: include_str!("../shaders/plasma.frag"),
-        bloom: bloom(0.85, 0.4, 0.5, 1.0), exposure: 1.0, antialias: 0 },
+        bloom: bloom(0.85, 0.4, 0.5, 1.0), exposure: 1.0, tonemap: TONEMAP_ACES, antialias: 0 },
     ShaderSaver { name: "Flow Field", frag: include_str!("../shaders/flow-field.frag"),
-        bloom: bloom(0.95, 0.35, 0.28, 0.9), exposure: 1.0, antialias: 0 },
+        bloom: bloom(0.95, 0.35, 0.28, 0.9), exposure: 1.0, tonemap: TONEMAP_ACES, antialias: 0 },
     ShaderSaver { name: "Julia Family", frag: include_str!("../shaders/julia-family.frag"),
-        bloom: bloom(0.17, 0.3, 0.3, 0.8), exposure: 1.0, antialias: 4 },
+        bloom: bloom(0.17, 0.3, 0.3, 0.8), exposure: 1.0, tonemap: TONEMAP_ACES, antialias: 4 },
     ShaderSaver { name: "Burning Ship", frag: include_str!("../shaders/burning-ship.frag"),
-        bloom: bloom(0.66, 0.3, 0.3, 0.8), exposure: 1.0, antialias: 4 },
+        bloom: bloom(0.66, 0.3, 0.3, 0.8), exposure: 1.0, tonemap: TONEMAP_ACES, antialias: 4 },
     ShaderSaver { name: "Moire Interference", frag: include_str!("../shaders/moire.frag"),
-        bloom: bloom(1.00, 0.35, 0.28, 0.75), exposure: 1.0, antialias: 0 },
+        bloom: bloom(1.00, 0.35, 0.28, 0.75), exposure: 1.0, tonemap: TONEMAP_ACES, antialias: 0 },
+    // The flat-graphic family (#37): Beam's own, no glow and no tonemap.
+    // Bloom intensity is exactly 0 (a flat pattern with 0.3 is a flat pattern
+    // under haze), which also makes `bloom_runs` skip the mips.
+    ShaderSaver { name: "Chevron Drift", frag: include_str!("../shaders/chevron-drift.frag"),
+        bloom: bloom(1.0, 0.5, 0.0, 1.0), exposure: 1.0, tonemap: TONEMAP_NONE, antialias: 0 },
+    ShaderSaver { name: "Iso Lattice", frag: include_str!("../shaders/iso-lattice.frag"),
+        bloom: bloom(1.0, 0.5, 0.0, 1.0), exposure: 1.0, tonemap: TONEMAP_NONE, antialias: 0 },
+    ShaderSaver { name: "Line Swell", frag: include_str!("../shaders/line-swell.frag"),
+        bloom: bloom(1.0, 0.5, 0.0, 1.0), exposure: 1.0, tonemap: TONEMAP_NONE, antialias: 0 },
 ];
 
 /// gl-base.js `resolveSampleCount`: fewer samples as the canvas grows. A
@@ -237,7 +250,7 @@ pub fn paint(gl: &glow::Context, saver: usize, viewport: [i32; 4], time: f32, fr
         let samples = sample_count(w, h, SAVERS[saver].antialias);
         let Some(prog) = gpu.scene_program(gl, saver, samples) else { return };
         let s = &SAVERS[saver];
-        gpu.post.run(gl, viewport, &s.bloom, s.exposure, TONEMAP_ACES, |gl, w, h| {
+        gpu.post.run(gl, viewport, &s.bloom, s.exposure, s.tonemap, |gl, w, h| {
             gl.use_program(Some(prog));
             let u = |name: &str| gl.get_uniform_location(prog, name);
             gl.uniform_3_f32(u("iResolution").as_ref(), w as f32, h as f32, 1.0);
@@ -569,6 +582,31 @@ mod tests {
         assert!(bloom_runs(&b(0.01)));
         for s in SAVERS {
             assert!(bloom_runs(&s.bloom) || s.bloom.intensity == 0.0);
+        }
+    }
+
+    #[test]
+    fn flat_savers_bypass_aces_and_bloom() {
+        for s in SAVERS.iter().filter(|s| s.tonemap == TONEMAP_NONE) {
+            assert_eq!(s.bloom.intensity, 0.0, "{}", s.name);
+        }
+        assert!(SAVERS.iter().any(|s| s.tonemap == TONEMAP_NONE));
+    }
+
+    #[test]
+    fn the_emissive_five_keep_aces() {
+        assert!(SAVERS[..5].iter().all(|s| s.tonemap == TONEMAP_ACES));
+    }
+
+    #[test]
+    fn the_flat_three_use_no_tonemap() {
+        assert!(SAVERS[5..].iter().all(|s| s.tonemap == TONEMAP_NONE));
+    }
+
+    #[test]
+    fn beam_owned_shaders_say_so() {
+        for s in &SAVERS[5..] {
+            assert!(s.frag.starts_with("// Beam's own shader"), "{}", s.name);
         }
     }
 
