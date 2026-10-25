@@ -102,20 +102,22 @@ impl Rng {
 
 /// The shader savers first, in `shader_saver::SAVERS` order (a test holds
 /// the two together), then Weather and the other multi-pass GPU savers, then
-/// the painter ones. Names are Electron's: settings and Art-Net key on them.
+/// the painter ones. Settings and Art-Net key on the names. They are
+/// Electron's, except the flat-graphic three (#37), which are Beam's own.
 pub const NAMES: &[&str] = &[
     "Plasma", "Flow Field", "Julia Family", "Burning Ship", "Moire Interference",
+    "Chevron Drift", "Iso Lattice", "Line Swell",
     "Weather", "Voronoi", "Metaballs", "Reaction Diffusion", "Starfield Warp",
     "Wave Tank", "Strange Attractor", "DVD Logo", "Lissajous",
 ];
-const WEATHER: usize = 5;
-const VORONOI: usize = 6;
-const METABALLS: usize = 7;
-const REACTION_DIFFUSION: usize = 8;
-const STARFIELD: usize = 9;
-const WAVE_TANK: usize = 10;
-const STRANGE_ATTRACTOR: usize = 11;
-const DVD: usize = 12;
+const WEATHER: usize = 8;
+const VORONOI: usize = 9;
+const METABALLS: usize = 10;
+const REACTION_DIFFUSION: usize = 11;
+const STARFIELD: usize = 12;
+const WAVE_TANK: usize = 13;
+const STRANGE_ATTRACTOR: usize = 14;
+const DVD: usize = 15;
 
 /// Whether a saver will take a turn in the random rotation. Only Weather can
 /// decline, while there is no reading -- so a wall that is offline, or has
