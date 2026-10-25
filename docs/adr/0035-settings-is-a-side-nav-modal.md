@@ -45,5 +45,6 @@ Screensavers and Art-Net panes are done. Missing: "still on the wall until
 you switch" (in the prototype a
 disabled input on screen goes to no-signal immediately). The `innerHTML`
 concern does not exist in egui.
+Inputs is two lines per input: references and cropping sit under the name.
 
 The last nav item is **Developer** (#39), an On/Off toggle. With it off, gated features are hidden: the Art-Net lighting item is not in the nav, and a pane left open on it falls back to Inputs. `developer::GATED` is the one list. Per-saver on/off is in Settings -> Screensavers.

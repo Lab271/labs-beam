@@ -73,6 +73,77 @@ const NAV_WIDTH: f32 = 180.0;
 const BODY_HEIGHT: f32 = 440.0;
 const NAME_WIDTH: f32 = 280.0;
 const CROP_WIDTH: f32 = 140.0;
+/// The modal's width in points at scale 1 (ADR 0035). It does not grow to fit
+/// its contents; the Inputs pane is laid out to fit inside it (#77).
+const MODAL_WIDTH: f32 = 820.0;
+const DIVIDER_WIDTH: f32 = 17.0;
+/// The Inputs grid's column gap.
+const GRID_GAP: f32 = 12.0;
+/// The Enabled and Start-up columns.
+const TICK_COLUMN: f32 = 64.0;
+/// The Key column.
+const KEY_COLUMN: f32 = 24.0;
+/// The Inputs grid's columns at scale 1: key, still, name, enabled, start-up.
+/// The cells set these as their minimum widths, and `inputs_budget` sums the
+/// same array, so the budget is what the grid is given.
+const INPUT_COLUMNS: [f32; 5] = [KEY_COLUMN, STILL.x, NAME_WIDTH, TICK_COLUMN, TICK_COLUMN];
+
+/// The width of one Inputs row (the columns and four gaps) and of the pane it
+/// has to fit in, both in points at scale `s`. The pane is the modal less the
+/// nav, the divider and the two item spacings egui puts around it (8 each,
+/// scaled with the style).
+#[cfg(test)]
+fn inputs_budget(s: f32) -> (f32, f32) {
+    let row = (INPUT_COLUMNS.iter().sum::<f32>() + 4.0 * GRID_GAP) * s;
+    let pane = (MODAL_WIDTH - NAV_WIDTH - DIVIDER_WIDTH - 2.0 * 8.0) * s;
+    (row, pane)
+}
+
+/// A cell of the Inputs grid: at least its column wide, because a grid column
+/// shrinks to its content's minimum.
+fn input_cell(ui: &mut egui::Ui, column: usize, s: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical(|ui| {
+        ui.set_min_width(INPUT_COLUMNS[column] * s);
+        add(ui);
+    });
+}
+
+fn inputs_grid(s: f32) -> egui::Grid {
+    egui::Grid::new("settings-inputs").num_columns(INPUT_COLUMNS.len()).min_col_width(0.0).spacing([GRID_GAP * s, 10.0 * s])
+}
+
+/// The references line: "No-signal references: 2 [Capture ...] [Clear]",
+/// wrapping inside the Name column. Returns (capture clicked, clear clicked).
+fn references_line(ui: &mut egui::Ui, count: usize, half: Option<&str>, has_frame: bool) -> (bool, bool) {
+    let mut out = (false, false);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("No-signal references:");
+        ui.label(if count == 0 { "None".to_owned() } else { count.to_string() });
+        let label = half.map_or_else(|| "Capture".to_owned(), |h| format!("Capture from {h} half"));
+        let capture = ui.add_enabled(half.is_some() && has_frame, egui::Button::new(label))
+            .on_hover_text("While the card shows its own no-signal screen: from then on, a picture that \
+                looks like this shows the split-flap board. A card has several such screens \
+                (no cable, unsupported mode, HDCP); capture each.")
+            .on_disabled_hover_text("Put this input on a half first.");
+        out.0 = capture.clicked();
+        if count > 0 && ui.button("Clear").clicked() {
+            out.1 = true;
+        }
+    });
+    out
+}
+
+/// The crop cell's frame: fixed, so a long saved-box line wraps instead of
+/// widening the modal.
+fn crop_frame(ui: &mut egui::Ui, s: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical(|ui| {
+        ui.set_min_width(CROP_WIDTH * s);
+        ui.set_max_width(CROP_WIDTH * s);
+        ui.spacing_mut().item_spacing.y = 2.0 * s;
+        add(ui);
+    });
+}
+
 /// How long "Saved 5:4, 14.8% left and right" stays beside its button.
 const CROP_NOTE_FOR: Duration = Duration::from_secs(6);
 
@@ -138,7 +209,7 @@ impl Beam {
         let s = self.ui_scale;
 
         let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
-            ui.set_width((820.0 * s).min(wall.width() - 64.0 * s));
+            ui.set_width((MODAL_WIDTH * s).min(wall.width() - 64.0 * s));
             ui.horizontal(|ui| {
                 ui.heading("Settings");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -176,7 +247,7 @@ impl Beam {
                     nav_item(ui, &mut pane, Pane::Developer, "Developer", if developer { "On" } else { "Off" },
                         if developer { Tone::Warn } else { Tone::Off }, s);
                 });
-                let (line, _) = ui.allocate_exact_size(vec2(17.0 * s, body_height), Sense::hover());
+                let (line, _) = ui.allocate_exact_size(vec2(DIVIDER_WIDTH * s, body_height), Sense::hover());
                 ui.painter().vline(line.center().x, line.y_range(), ui.visuals().widgets.noninteractive.bg_stroke);
                 let width = ui.available_width();
                 ui.allocate_ui_with_layout(vec2(width, body_height), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -236,14 +307,12 @@ impl Beam {
         let devices = self.devices.clone();
         let mut enabled_index = 0;
         egui::ScrollArea::vertical().max_height(ui.available_height()).show(ui, |ui| {
-            egui::Grid::new("settings-inputs").num_columns(7).spacing([12.0 * s, 10.0 * s]).show(ui, |ui| {
+            inputs_grid(s).show(ui, |ui| {
                 ui.weak("Key");
                 ui.weak("");
                 ui.weak("Name");
                 ui.weak("Enabled");
                 ui.weak("Start-up");
-                ui.weak("No-signal references");
-                ui.weak("Cropping");
                 ui.end_row();
 
                 for (d, (enabled, state)) in devices.iter().zip(states) {
@@ -251,9 +320,11 @@ impl Beam {
                     if *enabled {
                         enabled_index += 1;
                     }
-                    ui.label(egui::RichText::new(key).monospace().strong());
+                    input_cell(ui, 0, s, |ui| {
+                        ui.label(egui::RichText::new(key).monospace().strong());
+                    });
 
-                    let (r, _) = ui.allocate_exact_size(STILL * s, Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(vec2(INPUT_COLUMNS[1], STILL.y) * s, Sense::hover());
                     match self.stills.get(&d.id) {
                         Some(t) => {
                             ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -263,10 +334,7 @@ impl Beam {
                         }
                     }
 
-                    ui.vertical(|ui| {
-                        // A grid column shrinks to its content's minimum,
-                        // which for a text field is a few characters.
-                        ui.set_min_width(NAME_WIDTH * s);
+                    input_cell(ui, 2, s, |ui| {
                         let mut name = self.settings.inputs.get(&d.id).and_then(|i| i.name.clone()).unwrap_or_default();
                         let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(&d.label).desired_width(NAME_WIDTH * s));
                         if edit.changed() {
@@ -295,18 +363,34 @@ impl Beam {
                         });
                     });
 
-                    let mut on = *enabled;
-                    if ui.checkbox(&mut on, "").changed() {
-                        self.settings.input_mut(&d.id).enabled = on;
-                    }
+                    input_cell(ui, 3, s, |ui| {
+                        let mut on = *enabled;
+                        if ui.checkbox(&mut on, "").changed() {
+                            self.settings.input_mut(&d.id).enabled = on;
+                        }
+                    });
 
-                    let is_default = self.settings.default_input_id.as_deref() == Some(d.id.as_str());
-                    if ui.add_enabled(*enabled, egui::RadioButton::new(is_default, "")).clicked() {
-                        self.settings.default_input_id = Some(d.id.clone());
-                    }
+                    input_cell(ui, 4, s, |ui| {
+                        let is_default = self.settings.default_input_id.as_deref() == Some(d.id.as_str());
+                        if ui.add_enabled(*enabled, egui::RadioButton::new(is_default, "")).clicked() {
+                            self.settings.default_input_id = Some(d.id.clone());
+                        }
+                    });
+                    ui.end_row();
 
-                    self.references_cell(ui, &d.id);
-                    self.crop_cell(ui, &d.id);
+                    // Second line: references and cropping under the name, so
+                    // the row fits the modal instead of widening it (#77).
+                    ui.label("");
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        ui.set_max_width(NAME_WIDTH * s);
+                        self.references_cell(ui, &d.id);
+                        ui.horizontal_top(|ui| {
+                            ui.weak("Cropping:");
+                            self.crop_cell(ui, &d.id);
+                        });
+                        ui.add_space(4.0 * s);
+                    });
                     ui.end_row();
                 }
             });
@@ -372,25 +456,13 @@ impl Beam {
             _ => None,
         };
         let has_frame = self.slots.get(id).and_then(|s| s.stream.as_ref()).and_then(Stream::latest).is_some();
-        ui.horizontal(|ui| {
-            ui.label(match count {
-                0 => "None".to_owned(),
-                1 => "1".to_owned(),
-                n => n.to_string(),
-            });
-            let label = half.map_or_else(|| "Capture".to_owned(), |h| format!("Capture from {h} half"));
-            let capture = ui.add_enabled(half.is_some() && has_frame, egui::Button::new(label))
-                .on_hover_text("While the card shows its own no-signal screen: from then on, a picture that \
-                    looks like this shows the split-flap board. A card has several such screens \
-                    (no cable, unsupported mode, HDCP); capture each.")
-                .on_disabled_hover_text("Put this input on a half first.");
-            if capture.clicked() {
-                self.capture_reference(id);
-            }
-            if count > 0 && ui.button("Clear").clicked() {
-                self.clear_references(id);
-            }
-        });
+        let (capture, clear) = references_line(ui, count, half, has_frame);
+        if capture {
+            self.capture_reference(id);
+        }
+        if clear {
+            self.clear_references(id);
+        }
     }
 
     /// The input's black-bar cropping (#42, ADR 0015): the mode, and in Saved
@@ -400,12 +472,7 @@ impl Beam {
         let s = self.ui_scale;
         let mode = self.settings.crop_mode(id);
         let off_for_all = !self.settings.crop_letterbox;
-        ui.vertical(|ui| {
-            // Fixed, so a long saved-box line wraps instead of widening the
-            // modal.
-            ui.set_min_width(CROP_WIDTH * s);
-            ui.set_max_width(CROP_WIDTH * s);
-            ui.spacing_mut().item_spacing.y = 2.0 * s;
+        crop_frame(ui, s, |ui| {
             ui.add_enabled_ui(!off_for_all, |ui| {
                 let mut picked = mode;
                 egui::ComboBox::from_id_salt(("crop-mode", id)).selected_text(mode.label()).width(120.0 * s).show_ui(ui, |ui| {
@@ -854,5 +921,92 @@ fn nav_item(ui: &mut egui::Ui, current: &mut Pane, pane: Pane, label: &str, stat
         .inner;
     if resp.clicked() {
         *current = pane;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_inputs_row_fits_the_modal_at_every_scale() {
+        for s in [0.5, 1.0, 1.75, 3.0] {
+            let (row, pane) = inputs_budget(s);
+            assert!(row <= pane, "{row} > {pane} at {s}");
+        }
+    }
+
+    #[test]
+    fn the_modal_width_is_820_points() {
+        assert_eq!(MODAL_WIDTH, 820.0);
+    }
+
+    /// Lays out the modal's skeleton (width, nav, divider, pane) and the real
+    /// Inputs grid with the worst-case second line, and returns the right
+    /// edges of the grid and of the pane. egui lays the grid out, so this is
+    /// the check that the runtime widths fit, not the sum in `inputs_budget`.
+    fn grid_and_pane_right(s: f32) -> (f32, f32) {
+        let ctx = egui::Context::default();
+        let base = ctx.style_of(egui::Theme::Dark);
+        crate::ui_scale::apply_style(&ctx, &base, &mut None, s, 1.0);
+        let mut out = (0.0, 0.0);
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 2000.0))),
+            ..Default::default()
+        };
+        // Grids size themselves over two passes.
+        for _ in 0..3 {
+            let output = ctx.run_ui(input(), |root| {
+                let ctx = root.ctx().clone();
+                egui::Area::new(egui::Id::new("test-modal")).fixed_pos(pos2(0.0, 0.0)).show(&ctx, |ui| {
+                    ui.set_width(MODAL_WIDTH * s);
+                    let body = vec2(ui.available_width(), 440.0 * s);
+                    ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                        ui.allocate_ui_with_layout(vec2(NAV_WIDTH * s, body.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.set_width(NAV_WIDTH * s);
+                        });
+                        ui.allocate_exact_size(vec2(DIVIDER_WIDTH * s, body.y), Sense::hover());
+                        let width = ui.available_width();
+                        ui.allocate_ui_with_layout(vec2(width, body.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.set_width(width);
+                            out.1 = ui.max_rect().right();
+                            let grid = inputs_grid(s).show(ui, |ui| {
+                                for column in 0..INPUT_COLUMNS.len() {
+                                    input_cell(ui, column, s, |ui| {
+                                        ui.label("x");
+                                    });
+                                }
+                                ui.end_row();
+                                ui.label("");
+                                ui.label("");
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(NAME_WIDTH * s);
+                                    references_line(ui, 2, Some("right"), true);
+                                    ui.horizontal_top(|ui| {
+                                        ui.weak("Cropping:");
+                                        crop_frame(ui, s, |ui| {
+                                            ui.label("A saved box line that is long enough to wrap, 12.5% left and right");
+                                        });
+                                    });
+                                });
+                                ui.end_row();
+                            });
+                            out.0 = grid.response.rect.right();
+                        });
+                    });
+                });
+            });
+            output.drop_without_applying_deltas();
+        }
+        out
+    }
+
+    #[test]
+    fn the_laid_out_inputs_grid_fits_the_pane_at_every_scale() {
+        for s in [0.5, 1.0, 1.75, 3.0] {
+            let (grid, pane) = grid_and_pane_right(s);
+            assert!(grid > 0.0 && pane > 0.0, "nothing laid out at {s}");
+            assert!(grid <= pane + 0.5, "grid right {grid} > pane right {pane} at {s}");
+        }
     }
 }
