@@ -1,0 +1,23 @@
+Beam
+Copyright 2025-2026 Schuberg Philis / Lab271
+
+This product includes software developed at Schuberg Philis.
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file for details.
+
+Portions of this product come from other projects:
+
+- nokhwa-bindings-windows (Apache-2.0), Copyright 2022 l1npengtul / The
+  Nokhwa Contributors, vendored and patched in vendor/nokhwa-bindings-windows.
+- webgl-noise (MIT), Copyright (C) 2011 Ashima Arts and (C) 2011-2016 Stefan
+  Gustavson: simplex noise in several shaders. See THIRD-PARTY-NOTICES.md.
+- Techniques credited to Inigo Quilez in shaders/voronoi.frag and
+  shaders/plasma.frag.
+
+The Rust dependencies, the fonts compiled in by egui and the JPEG library
+carry their own licences. They are listed in THIRD-PARTY-LICENSES.html, which
+ships with every installer. This software is based in part on the work of the
+Independent JPEG Group.
+
+The Lab271 name and logo are not licensed for reuse (Apache License 2.0,
+section 6).

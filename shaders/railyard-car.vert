@@ -1,5 +1,7 @@
 // Beam's own shader (#38): Railyard's cars, vertex stage. One oriented quad per car; pass 0 shadows, 1 bodies, 2 headlights.
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 in vec2 aCorner;
 in vec4 aPose;    // centre (world), angle of travel, body length (world)
 in vec4 aStyle;   // livery hue (turns), role (0 mid, 1 head, 2 tail, 3 alone), -, per-car random

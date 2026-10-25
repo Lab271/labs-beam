@@ -1,7 +1,7 @@
 # nokhwa-bindings-windows 0.4.6, patched for Input Viewer
 
 Vendored from crates.io (Apache-2.0, as upstream) and wired in through
-`[patch.crates-io]` in `input_viewer_egui/Cargo.toml`. Every change is marked
+`[patch.crates-io]` in the repository root `Cargo.toml`. Every change is marked
 `PATCHED (Input Viewer)` in `src/lib.rs`.
 
 Found on the wall (2026-10-12): both Elgato 4K60 Pro MK.2 cards delivered

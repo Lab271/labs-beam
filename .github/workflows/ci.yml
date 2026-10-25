@@ -97,3 +97,17 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           BEAM_GL_RENDERER: llvmpipe
         run: cargo test --locked --no-default-features --bin beam shader_check -- --test-threads=1 --nocapture
+
+  # Licences, advisories, bans and sources (ADR 0050, deny.toml). crates.io is
+  # the only registry allowed. The advisory database is fetched from GitHub,
+  # so a new advisory can fail an unchanged tree; that is the point.
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check licenses advisories bans sources

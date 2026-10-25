@@ -110,7 +110,7 @@ release, or by running `release.yml` with `contents: write`. That includes a
 stolen maintainer token, or a compromised action in the release workflow
 ([0050](0050-supply-chain-and-licence.md)). They replace the package and
 `releases.<channel>.json` together, and the hashes match. The update installs
-per user without admin and runs unattended as `sbpla` at the next restart,
+per user without admin and runs unattended as the wall's user at the next restart,
 within one 6 h check plus one restart, with no prompt (D3 in
 [0048](0048-package-and-update-from-the-public-repo.md)). TLS and GitHub
 protect only the transport.

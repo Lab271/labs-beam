@@ -1,0 +1,60 @@
+# cargo-deny: licences, advisories, bans and sources (ADR 0050). Run in CI
+# (the `deny` job) and locally with `cargo deny check`.
+
+[graph]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+]
+
+[licenses]
+# Permissive licences and the weak copyleft that applies to unmodified use
+# (MPL-2.0 is file-level). Fonts: OFL-1.1 and Ubuntu-font-1.0 (egui's default
+# fonts); IJG (mozjpeg). Their texts ship in THIRD-PARTY-LICENSES.html.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+    "CC0-1.0",
+    "0BSD",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "IJG",
+]
+confidence-threshold = 0.9
+
+[advisories]
+yanked = "deny"
+# Unmaintained crates only fail when Beam depends on them directly. The ones
+# found today are transitive (derivative, paste, zbus_names, zvariant).
+unmaintained = "workspace"
+# zip 8.6.0 comes in through velopack 1.2.161, which requires zip ^8.6 and is
+# pinned to the vpk tool version in release.yml (VPK_VERSION). The fix is
+# zip >= 9. These three are about ZipArchive::extract; velopack never calls
+# it: it reads entries by_index and extracts them itself (bundle.rs). Remove
+# the ignores when velopack and vpk move to a zip 9 release.
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "zip via velopack; needs zip 9" },
+    { id = "RUSTSEC-2026-0368", reason = "zip via velopack; needs zip 9" },
+    { id = "RUSTSEC-2026-0369", reason = "zip via velopack; needs zip 9" },
+]
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
