@@ -13,7 +13,7 @@ D1 and D3-D6 decided 2026-10-13; see the ADRs' "Decided" sections.
 | D1 | Is reference-based no-signal detection still required? **The wall runs with no references**, and when they were removed is not recorded. | [0014](0014-detect-no-signal-against-references.md) |
 | D2 | How is the screensaver dismissed? USER_GUIDE says any mouse movement, key or touch; the code accepts only a mouse shake, `V`, or signal returning. | [0023](0023-start-after-5-min-rotate-every-10.md) |
 | D3 | An update prompt or error dialog can sit modal over an unattended wall. What should an unattended update look like? | [0048](0048-package-and-update-from-the-public-repo.md) |
-| D4 | Where does the wall install the app? `startup.ps1` launches `C:\Program Files\Input Viewer\Input Viewer.exe`, NSIS is `perMachine: false` (default `%LocalAppData%\Programs`), Velopack installs per user. | [0006](0006-app-and-wall-setup-live-in-separate-repos.md) |
+| D4 | ~~Where does the wall install the app? `startup.ps1` launched `C:\Program Files\Input Viewer\Input Viewer.exe`, NSIS was `perMachine: false`.~~ Decided 2026-10-13: Velopack per user, `%LocalAppData%\Beam`, launched as `current\beam.exe`. | [0006](0006-app-and-wall-setup-live-in-separate-repos.md) |
 | D5 | Single-instance lock, display-sleep inhibitor, crash relaunch: app, startup script, or neither? | [0005](0005-no-single-instance-sleep-inhibit-or-relaunch.md) |
 | D6 | Sign the builds? | [0049](0049-builds-are-unsigned.md) |
 | D7 | Should the egui app's screensaver seeds reproduce Electron's (port mulberry32 + FNV-1a)? | [0022](0022-seed-every-activation.md) |
