@@ -332,7 +332,7 @@ impl GpuTexture {
 /// # Safety
 /// `gl` must be the current context, with no `QUERY_BUFFER` bound (egui binds
 /// none).
-unsafe fn query_u64(gl: &glow::Context, q: glow::Query, parameter: u32) -> u64 {
+pub(crate) unsafe fn query_u64(gl: &glow::Context, q: glow::Query, parameter: u32) -> u64 {
     let mut value = 0u64;
     unsafe { gl.get_query_parameter_u64_with_offset(q, parameter, std::ptr::from_mut(&mut value) as usize) };
     value
