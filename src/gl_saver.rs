@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //! Plumbing shared by the savers that draw their own passes (issue #10):
 //! Voronoi, Metaballs, Starfield Warp, Reaction Diffusion, Wave Tank and
-//! Strange Attractor. Their GLSL is
+//! Strange Attractor, and Railyard (#38), whose shaders are Beam's own. The
+//! others' GLSL is
 //! the Electron app's, ported into `shaders/`, and Beam's own source since #10; what was
 //! JS orchestration around it is Rust in each saver's module.
 //!

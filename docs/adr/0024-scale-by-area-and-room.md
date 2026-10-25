@@ -46,5 +46,5 @@ verbatim as pure functions with tests. The art rules travel inside the GLSL.
 Ported: `point_scale` and `luminance_scale` (`weather.rs`), used by the newer savers, and `sample_count` (`shader_saver.rs`). The particle texture side comes with the first GPU-particle saver.
 
 - #37: line widths scale by area through `point_scale`.
-- #38 follows the "somewhere for the eye to rest" rule through focus falloff, giving track and trains equal billing.
+- #38 follows the "somewhere for the eye to rest" rule through focus falloff, giving track and trains equal billing. Done: a key-light pool plus slow dimming (floor 0.14) in `railyard-track.frag`; rail and sleeper widths have a minimum scaled by `point_scale`.
 - At 6000x1200 the savers run 2 samples (not 4) through the shared RGBA16F post chain; their cost on the wall is unmeasured (#43).

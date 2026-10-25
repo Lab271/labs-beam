@@ -57,7 +57,7 @@ When the port owns the shaders, move them out of JS template literals into
 ([0028](0028-verify-shaders-and-measure-on-a-real-gpu.md)).
 
 - #37 and #38 bring the first shaders Beam writes itself: edited in `shaders/` like every shader now (see below), marked as Beam's, with a decided way to share the glsl-lib snippets.
-- Railyard (#38) is a new own-pass saver in the `gl_saver.rs` pattern, on a shared Rust port of Truchet's lattice and union-find.
+- Railyard (#38) is a new own-pass saver in the `gl_saver.rs` pattern, on a Rust port of Truchet's lattice (`track.rs`). Done: the union-find became an adjacency (two strands per port), because a train needs order, not membership. Its three shaders are Beam's own (first line says so) and carry a copy of the few glsl-lib hashes they use: no shared include.
 
 ## Beam's own savers (#37)
 
