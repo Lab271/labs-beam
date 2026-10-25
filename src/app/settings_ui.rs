@@ -94,7 +94,7 @@ fn dot(ui: &mut egui::Ui, tone: Tone, s: f32) {
 /// enabled, which an in-use episode needs (a device that vanished is not "in use").
 pub(super) fn slot_state(slot: &Slot, wanted: bool) -> InputState {
     if in_use_shown(slot, wanted) {
-        return InputState::InUse;
+        return InputState::InUse(slot.in_use.holder().map(crate::consent_store::Holder::describe));
     }
     let Some(stream) = &slot.stream else { return InputState::Reopening };
     match slot.health.status() {

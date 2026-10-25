@@ -62,3 +62,14 @@ per retry (the `[Health]` lines still carry the raw error each attempt, ADR
 delivers nothing. 0xC00D3704 can also come from Beam's own stuck handle (a
 thumbnail close that gave up), so the wording is a best guess that is right on
 a wall where Electron runs beside Beam.
+
+The program is named when it can be (#78). On the first in-use failure of an
+episode, `consent_store` reads (read-only, `KEY_READ`) the HKCU
+`CapabilityAccessManager\ConsentStore\webcam` entries, where Windows writes
+`LastUsedTimeStop = 0` while a program has a camera open. Settings says "In use
+by Input Viewer.exe. Retrying." and the one `[Video]` line carries the name;
+several programs read "A or B". The board text stays as it is. The store is per
+program, not per device, so Beam itself is named only when it is the sole
+holder and no other card of its own is streaming. The lookup runs once per
+episode in `logic`, never on the capture thread, and Beam never stops the
+program it names (the startup script does that, ADR 0006).
