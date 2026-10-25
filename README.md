@@ -44,6 +44,7 @@ beside a real copy.
 | Chevron Drift, Iso Lattice, Line Swell: flat vector patterns, no bloom and no tonemap (names provisional) | `shader_saver.rs`, `shaders/` | new |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
 | Voronoi, Metaballs, Reaction Diffusion, Starfield Warp, Wave Tank, Strange Attractor: Electron's GLSL, orchestration in Rust | `voronoi.rs`, `metaballs.rs`, `reaction_diffusion.rs`, `starfield.rs`, `wave_tank.rs`, `strange_attractor.rs`, `gl_saver.rs` | same names `.js` |
+| Railyard: a Truchet lattice read as railway track with trains on it, re-tiling only where no train is (Beam's own, #38) | `track.rs`, `railyard.rs`, `shaders/railyard-*` | new (lattice from `truchet.js`) |
 | Screensavers enabled one by one in Settings | `app/settings_ui.rs` | new |
 | Audio paired with its card, per-half volume | `audio.rs`, `audio/` | `startVideoStream` |
 | Output volume sets the OS master volume (WASAPI, CoreAudio) | `os_volume.rs` | `set-system-volume` |

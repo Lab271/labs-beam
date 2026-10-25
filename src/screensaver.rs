@@ -103,12 +103,13 @@ impl Rng {
 /// The shader savers first, in `shader_saver::SAVERS` order (a test holds
 /// the two together), then Weather and the other multi-pass GPU savers, then
 /// the painter ones. Settings and Art-Net key on the names. They are
-/// Electron's, except the flat-graphic three (#37), which are Beam's own.
+/// Electron's, except the flat-graphic three (#37) and Railyard (#38),
+/// which are Beam's own.
 pub const NAMES: &[&str] = &[
     "Plasma", "Flow Field", "Julia Family", "Burning Ship", "Moire Interference",
     "Chevron Drift", "Iso Lattice", "Line Swell",
     "Weather", "Voronoi", "Metaballs", "Reaction Diffusion", "Starfield Warp",
-    "Wave Tank", "Strange Attractor", "DVD Logo", "Lissajous",
+    "Wave Tank", "Strange Attractor", "Railyard", "DVD Logo", "Lissajous",
 ];
 const WEATHER: usize = 8;
 const VORONOI: usize = 9;
@@ -117,7 +118,8 @@ const REACTION_DIFFUSION: usize = 11;
 const STARFIELD: usize = 12;
 const WAVE_TANK: usize = 13;
 const STRANGE_ATTRACTOR: usize = 14;
-const DVD: usize = 15;
+const RAILYARD: usize = 15;
+const DVD: usize = 16;
 
 /// Whether a saver will take a turn in the random rotation. Only Weather can
 /// decline, while there is no reading -- so a wall that is offline, or has
@@ -153,6 +155,7 @@ enum State {
     Starfield(Box<crate::starfield::Starfield>),
     WaveTank(Box<crate::wave_tank::WaveTank>),
     StrangeAttractor(Box<crate::strange_attractor::StrangeAttractor>),
+    Railyard(Box<crate::railyard::Railyard>),
     Dvd(Box<crate::dvd::Dvd>),
     Lissajous { a: f32, b: f32, phase: f32, hue: f32 },
 }
@@ -170,6 +173,7 @@ impl Screensaver {
             STARFIELD => State::Starfield(Box::new(crate::starfield::Starfield::new(seed))),
             WAVE_TANK => State::WaveTank(Box::new(crate::wave_tank::WaveTank::new(seed))),
             STRANGE_ATTRACTOR => State::StrangeAttractor(Box::new(crate::strange_attractor::StrangeAttractor::new(seed))),
+            RAILYARD => State::Railyard(Box::new(crate::railyard::Railyard::new(seed))),
             DVD => State::Dvd(Box::new(crate::dvd::Dvd::new(seed))),
             _ => State::Lissajous {
                 a: [1.0, 2.0, 3.0, 5.0][(rng.next_u64() % 4) as usize],
@@ -198,6 +202,7 @@ impl Screensaver {
             State::Starfield(_) => crate::starfield::failed(),
             State::WaveTank(_) => crate::wave_tank::failed(),
             State::StrangeAttractor(_) => crate::strange_attractor::failed(),
+            State::Railyard(_) => crate::railyard::failed(),
             _ => false,
         };
         if failed {
@@ -224,6 +229,7 @@ impl Screensaver {
             State::Starfield(s) => s.paint(painter, rect, t, dt),
             State::WaveTank(w) => w.paint(painter, rect, t, dt),
             State::StrangeAttractor(s) => s.paint(painter, rect, t, dt),
+            State::Railyard(r) => r.paint(painter, rect, t, dt),
             State::Dvd(d) => d.paint(painter, rect, t),
             State::Lissajous { a, b, phase, hue } => {
                 let r = vec2(rect.width() * 0.45, rect.height() * 0.42);

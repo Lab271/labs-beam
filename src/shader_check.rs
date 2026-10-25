@@ -317,7 +317,7 @@ mod tests {
         if let Err(e) = unsafe { crate::gpu_video::Converter::new(gl) } {
             failures.push(format!("YUY2 converter: {e}"));
         }
-        let setups: [(&str, Result<(), String>); 7] = unsafe {
+        let setups: [(&str, Result<(), String>); 8] = unsafe {
             [
                 ("Weather", crate::weather::setup(gl).map(drop)),
                 ("Voronoi", crate::voronoi::setup(gl).map(drop)),
@@ -326,6 +326,7 @@ mod tests {
                 ("Starfield Warp", crate::starfield::setup(gl).map(drop)),
                 ("Wave Tank", crate::wave_tank::setup(gl).map(drop)),
                 ("Strange Attractor", crate::strange_attractor::setup(gl).map(drop)),
+                ("Railyard", crate::railyard::setup(gl).map(drop)),
             ]
         };
         for (name, r) in setups {
@@ -334,7 +335,7 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{} program(s) failed to compile or link:\n{}", failures.len(), failures.join("\n"));
-        println!("compiled and linked: {} shader variants, {} post programs, 7 multi-pass setups",
+        println!("compiled and linked: {} shader variants, {} post programs, 8 multi-pass setups",
             SAVERS.iter().map(|s| if s.antialias > 0 { 4 } else { 1 }).sum::<usize>(), POST.len());
     }
 
