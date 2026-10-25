@@ -158,7 +158,7 @@ mod tests {
     /// Savers known to fail the negative-light check, with the issue that
     /// tracks each. They are held to every other check, and to still failing
     /// this one, so fixing one forces its entry out of here.
-    const KNOWN_NEGATIVE: &[(&str, &str)] = &[("Flow Field", "#76")];
+    const KNOWN_NEGATIVE: &[(&str, &str)] = &[];
     const W: u32 = 640;
     const H: u32 = 128;
     const FRAMES: u32 = 12;

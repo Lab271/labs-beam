@@ -189,7 +189,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 col = palettePerceptual(hue, phase);
   col *= streak;
 
-  // Subtle dark vignette.
-  col *= 1.0 - 0.4 * dot(uv, uv);
+  // Dark vignette by the canvas's own half-extent e: identical at 16:9
+  // (dot(e,e) = 1.04), and at most 0.416 off anywhere, so it never goes
+  // negative -- at 5:1 the corners keep 0.58 (#76).
+  vec2 e = 0.5 * res / res.y;
+  col *= max(1.0 - 0.4 * dot(uv, uv) * (1.04 / dot(e, e)), 0.0);
   fragColor = vec4(col, 1.0);
 }
