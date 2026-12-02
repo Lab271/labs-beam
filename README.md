@@ -39,6 +39,7 @@ beside a real copy.
 | Black-bar cropping | `crop.rs` | `content-box.js` |
 | Per-input cropping mode: Saved boxes (default; built-in 5:1 and 16:10 plus boxes saved in Settings > Inputs), Automatic, Off (`beamCropMode`, `beamCropBoxes`) | `crop.rs`, `settings.rs`, `app/settings_ui.rs` | new |
 | One card as two inputs, 5:1 and 16:10, each with a fixed crop, for the presenter's laptop (`beamFixedViews`, Settings > Inputs) | `view.rs` | new |
+| Elgato 4K60 Pro MK.2: cropped exactly to the source resolution the card reports (Windows) | `card_source.rs` | new (#40) |
 | "Set your laptop to 3840 x 768" tip in single view, off unless `aspectHint` (Settings > Layout) | `app.rs` | `updateAspectHint` |
 | No-signal references, compared off the video path | `reference.rs` | `detection-simple.js` |
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |

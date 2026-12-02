@@ -74,3 +74,11 @@ the query works while the app holds the card ([0006](0006-app-and-wall-setup-liv
 - Still one capture session per card ([0008](0008-one-capture-session-per-device.md)). The view belongs to the half, like volume ([0010](0010-volume-belongs-to-a-side.md)): each half keeps its own, saved as `beamLeftView` / `beamRightView` (`"5:1"`, `"16:10"`), and a half on a split input always has one, 5:1 unless another was picked.
 - A split input takes two number keys in a row, 5:1 first. Switching view on the same input dips like switching input ([0037](0037-transitions-are-interruptible-dips.md)).
 - The laptop tip ([0016](0016-laptop-resolution-hint-off-by-default.md)) is never shown for a fixed view: the shape was chosen, not guessed.
+
+**The card reports the source (#40, 2026-12-02).** The wall's 4K60 Pro MK.2 cards are YUAN SC0710s, and their driver answers a vendor KS property set, `{D1E5209F-68FD-4529-BEE0-5E7A1F479226}` (Elgato's `PROPSETID_4K60PROMK2_CUSTOM_PROP`). Property 210 is the source resolution, height in the low 16 bits and width in the high 16; 208 is the frame rate. Probed read-only on the wall while Electron streamed: 1920x1080, 1920x1200, and 3840x768 from a laptop.
+
+- `card_source.rs` asks every open SC0710 input (PCI `ven_12ab&dev_0710` in its id) every 2 s, from its own thread on the card's DirectShow filter, `KSPROPERTY_TYPE_GET` only. Media Foundation's link and DirectShow's path are matched by the device part, without the interface class. Windows only; other systems and other cards report nothing.
+- Precedence when painting: a fixed view (above), then **the reported source, fitted into the frame exactly** (`view::fit_inset`), then the input's crop mode. Off still means off. Bar detection keeps running underneath, so it takes over the moment a card stops answering.
+- An answer outside 320-8192 x 200-4320 is no answer. What property 210 reads with **no signal** is not yet measured; it is assumed to fall outside that range.
+- Every change is logged: `[Crop] Game Capture 4K60 Pro MK.2: the card reports 3840x768 (was 1920x1200)`. Settings > Inputs says "Cropping: to the source, 3840 x 768, as the card reports it".
+- A Mac mirroring its 1.54:1 screen into a wider mode still has macOS's own black sides inside what it sends: the card only knows the mode, so that windowbox is not cropped.
