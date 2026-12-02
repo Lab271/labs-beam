@@ -42,6 +42,15 @@ const EDGE_PX: f32 = 6.0;
 /// Times the overlay scale (ADR 0054); `EDGE_PX` stays a wall constant.
 const CLOSE_MARGIN: f32 = 48.0;
 const TOAST_FOR: Duration = Duration::from_secs(2);
+/// How long the laptop resolution tip stays up (ADR 0016).
+const ASPECT_HINT_FOR: Duration = Duration::from_secs(15);
+const ASPECT_HINT_TEXT: &str = "Tip: set your laptop's display to 3840 \u{d7} 768 to fill the whole wall";
+
+/// A crop of this shape gets the tip: narrower than 16:9.
+fn aspect_hint_due(ratio: f64) -> bool {
+    ratio < 16.0 / 9.0 - 1e-6
+}
+
 /// The cursor hides this long after the pointer last moved (ADR 0038).
 const CURSOR_IDLE: Duration = Duration::from_secs(3);
 /// The green LIVE badge after unfreezing.
@@ -324,6 +333,12 @@ pub struct Beam {
     saver: Option<Screensaver>,
     saver_on_demand: bool,
     saver_started: Instant,
+    /// Shaking the mouse dismisses the saver (ADR 0023).
+    shake: crate::shake::Shake,
+    /// The laptop resolution tip (ADR 0016): what it was last shown for --
+    /// the input and its crop's shape -- and until when it shows.
+    aspect_hint: Option<(String, String)>,
+    aspect_hint_until: Option<Instant>,
     last_saver: Option<usize>,
     /// The Weather saver's poller, for the app's lifetime (ADR 0027), and
     /// the settings it reads at each poll.
@@ -461,6 +476,9 @@ impl Beam {
             saver: None,
             saver_on_demand: false,
             saver_started: Instant::now(),
+            shake: crate::shake::Shake::default(),
+            aspect_hint: None,
+            aspect_hint_until: None,
             last_saver: None,
             _weather: weather,
             weather_config,
@@ -1189,6 +1207,18 @@ impl Beam {
         screensaver::NAMES.iter().map(|n| self.settings.saver_enabled(n)).collect()
     }
 
+    /// Take the saver down by hand (`V` or a shake). A wall that is still
+    /// dark waits the full delay again before the next one: otherwise
+    /// `update_saver` would start another on its next tick.
+    fn dismiss_saver(&mut self, now: Instant) {
+        self.saver = None;
+        self.saver_on_demand = false;
+        self.shake.reset();
+        if self.wall_dark_since.is_some() {
+            self.wall_dark_since = Some(now);
+        }
+    }
+
     fn step_saver(&mut self, delta: isize) {
         let cur = self.saver.as_ref().map(|s| s.index);
         let Some(next) = screensaver::step(&self.savers_enabled(), cur, delta) else { return };
@@ -1361,8 +1391,7 @@ impl Beam {
             Action::Freeze => self.set_frozen(!self.frozen),
             Action::ScreensaverToggle => {
                 if self.saver.is_some() {
-                    self.saver = None;
-                    self.saver_on_demand = false;
+                    self.dismiss_saver(Instant::now());
                 } else {
                     self.saver_on_demand = true;
                     self.start_saver(None);
@@ -1453,6 +1482,8 @@ impl Beam {
             logo.paint(&painter, r, Color32::WHITE.gamma_multiply(shown), settled);
         }
 
+        self.paint_aspect_hint(&painter, rect, now);
+
         if self.frozen {
             badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, FROZEN_RED, "FROZEN", 1.0);
         } else if self.live_until.is_some_and(|t| now < t) {
@@ -1463,6 +1494,46 @@ impl Beam {
         if self.flags.hud {
             self.paint_hud(&painter, rect);
         }
+    }
+
+    /// The laptop resolution tip (ADR 0016), as Electron's `updateAspectHint`:
+    /// single view, a cropped picture narrower than 16:9 -- a laptop that
+    /// could send 3840x768 and fill the wall. Shown for `ASPECT_HINT_FOR`
+    /// from when the input or its crop changes; a 16:9 source (the Apple TV)
+    /// is never cropped narrower and never gets it.
+    fn paint_aspect_hint(&mut self, painter: &egui::Painter, rect: Rect, now: Instant) {
+        let key = self.aspect_hint_for();
+        if key.is_none() {
+            self.aspect_hint_until = None;
+        } else if key != self.aspect_hint {
+            self.aspect_hint_until = Some(now + ASPECT_HINT_FOR);
+            if let Some((id, shape)) = &key {
+                log_info!("[Crop] {}: {shape} picture in single view, showing the 3840x768 tip", short_id(id));
+            }
+        }
+        self.aspect_hint = key;
+        if self.aspect_hint_until.is_some_and(|t| now < t) {
+            let s = self.ui_scale;
+            let font = crate::ui_scale::font(28.0, s, painter.ctx().pixels_per_point());
+            let galley = painter.layout_no_wrap(ASPECT_HINT_TEXT.to_owned(), font, Color32::WHITE);
+            let at = rect.center_top() + vec2(0.0, rect.height() * 0.06);
+            let r = Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(vec2(28.0, 14.0) * s);
+            painter.rect_filled(r, 12.0 * s, Color32::from_black_alpha(204));
+            painter.galley(r.min + vec2(28.0, 14.0) * s, galley, Color32::WHITE);
+        }
+    }
+
+    /// The input and crop shape the tip is due for, if any.
+    fn aspect_hint_for(&self) -> Option<(String, String)> {
+        if !self.settings.aspect_hint || self.settings.layout() != Layout::Single || self.side_no_signal(0) {
+            return None;
+        }
+        let id = self.sides[0].as_ref()?;
+        if self.settings.crop_mode(id) == CropMode::Off {
+            return None;
+        }
+        let crop = self.slots.get(id)?.crop.current()?;
+        aspect_hint_due(crop.ratio).then(|| (id.clone(), crop.shape.clone()))
     }
 
     /// One input, cropped of its black bars and fitted inside `half`.
@@ -2168,6 +2239,15 @@ impl eframe::App for Beam {
             self.last_activity = now;
             self.last_pointer_move = now;
         }
+        match pointer.filter(|_| self.saver.is_some() && moved) {
+            Some(p) if self.shake.moved(p.x, now) => {
+                log_info!("[Screensaver] dismissed by a mouse shake");
+                self.dismiss_saver(now);
+            }
+            Some(_) => {}
+            None if self.saver.is_none() => self.shake.reset(),
+            None => {}
+        }
         if let Some(p) = pointer.filter(|_| self.settings_pane.is_none()) {
             if p.y <= rect.top() + EDGE_PX {
                 self.dropdown_open = true;
@@ -2288,6 +2368,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_pictures_narrower_than_16_9_get_the_laptop_tip() {
+        for (shape, ratio) in [("16:10", 1.6), ("MacBook", 1.542), ("4:3", 4.0 / 3.0)] {
+            assert!(aspect_hint_due(ratio), "{shape}");
+        }
+        for (shape, ratio) in [("16:9", 16.0 / 9.0), ("21:9", 64.0 / 27.0), ("5:1", 5.0)] {
+            assert!(!aspect_hint_due(ratio), "{shape}");
+        }
+    }
 
     fn devs(ids: &[&str]) -> Vec<Device> {
         ids.iter().map(|id| Device { id: (*id).into(), label: id.to_uppercase(), index: None, test_pattern: None, mock_fault: None, mock_shape: None }).collect()

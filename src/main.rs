@@ -37,6 +37,7 @@ mod render_stats;
 mod review;
 mod screensaver;
 mod settings;
+mod shake;
 mod shader_saver;
 #[cfg(test)]
 mod shader_check;

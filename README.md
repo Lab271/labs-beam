@@ -38,8 +38,10 @@ beside a real copy.
 | YUY2 converted on the GPU, 4K60 per card | `gpu_video.rs`, `yuv.rs` | Chromium |
 | Black-bar cropping | `crop.rs` | `content-box.js` |
 | Per-input cropping mode: Saved boxes (default; built-in 5:1 and 16:10 plus boxes saved in Settings > Inputs), Automatic, Off (`beamCropMode`, `beamCropBoxes`) | `crop.rs`, `settings.rs`, `app/settings_ui.rs` | new |
+| "Set your laptop to 3840 x 768" tip in single view, off unless `aspectHint` (Settings > Layout) | `app.rs` | `updateAspectHint` |
 | No-signal references, compared off the video path | `reference.rs` | `detection-simple.js` |
 | Split-flap board, screensavers after 5 min, 10-min rotation, seeded and logged | `screensaver.rs` | `split-flap.js`, `registry.js` |
+| A mouse shake or `V` dismisses the screensaver | `shake.rs` | `detectShake` |
 | Plasma, Flow Field, Julia Family, Burning Ship, Moire, with the bloom / ACES / dither chain | `shader_saver.rs`, `shaders/` | `*.js`, `post-fx.js` |
 | Chevron Drift, Iso Lattice, Line Swell: flat vector patterns, no bloom and no tonemap (names provisional) | `shader_saver.rs`, `shaders/` | new |
 | Weather saver and its Open-Meteo poller (off unless `weatherEnabled`) | `weather*.rs` | `weather*.js` |
