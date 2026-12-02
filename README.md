@@ -185,3 +185,7 @@ it only offers BGRA, which nokhwa's AVFoundation backend rejects.
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+Open-sourcing was approved under Jira
+[OSS-107](https://schubergphilis1.atlassian.net/browse/OSS-107), filed for the
+Electron Input Viewer that Beam replaces and carried over to this repository.
