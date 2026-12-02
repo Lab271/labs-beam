@@ -400,6 +400,13 @@ impl Beam {
                         }
                         if split {
                             ui.label(egui::RichText::new("Cropping: fixed by the shape picked").small().weak());
+                        } else if let Some((w, h)) = self.card_res.get(&d.id).filter(|_| self.settings.crop_mode(&d.id) != CropMode::Off) {
+                            // The card says what the source sends (#40): no guessing.
+                            ui.label(egui::RichText::new(format!("Cropping: to the source, {w} x {h}, as the card reports it")).small().weak());
+                            ui.horizontal_top(|ui| {
+                                ui.weak("If the card stops reporting:");
+                                self.crop_cell(ui, &d.id);
+                            });
                         } else {
                             ui.horizontal_top(|ui| {
                                 ui.weak("Cropping:");

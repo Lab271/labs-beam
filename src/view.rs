@@ -51,26 +51,39 @@ impl View {
     /// The centred box of this shape in a frame of `frame_w` x `frame_h`, as
     /// the cards fit a source: percent cut from each side. A view as wide as
     /// the frame or wider cuts top and bottom, a narrower one the sides.
+    #[cfg(test)]
     pub fn inset(self, frame_w: f32, frame_h: f32) -> Inset {
-        let frame = f64::from(frame_w.max(1.0)) / f64::from(frame_h.max(1.0));
-        let r = self.ratio();
-        if r >= frame {
-            let v = (1.0 - frame / r) / 2.0 * 100.0;
-            Inset { top: v, right: 0.0, bottom: v, left: 0.0 }
-        } else {
-            let v = (1.0 - r / frame) / 2.0 * 100.0;
-            Inset { top: 0.0, right: v, bottom: 0.0, left: v }
-        }
+        fit_inset(self.ratio(), frame_w, frame_h)
     }
 
     /// Texture coordinates of that box: min and max, 0..1.
     pub fn uv(self, frame_w: f32, frame_h: f32) -> ([f32; 2], [f32; 2]) {
-        let i = self.inset(frame_w, frame_h);
-        (
-            [(i.left / 100.0) as f32, (i.top / 100.0) as f32],
-            [(1.0 - i.right / 100.0) as f32, (1.0 - i.bottom / 100.0) as f32],
-        )
+        fit_uv(self.ratio(), frame_w, frame_h)
     }
+}
+
+/// Where a picture of shape `ratio` sits when fitted, shape kept and
+/// centred, into a `frame_w` x `frame_h` frame -- as the cards fit a source:
+/// percent of the frame cut from each side.
+pub fn fit_inset(ratio: f64, frame_w: f32, frame_h: f32) -> Inset {
+    let frame = f64::from(frame_w.max(1.0)) / f64::from(frame_h.max(1.0));
+    let r = ratio.max(0.01);
+    if r >= frame {
+        let v = (1.0 - frame / r) / 2.0 * 100.0;
+        Inset { top: v, right: 0.0, bottom: v, left: 0.0 }
+    } else {
+        let v = (1.0 - r / frame) / 2.0 * 100.0;
+        Inset { top: 0.0, right: v, bottom: 0.0, left: v }
+    }
+}
+
+/// `fit_inset` as texture coordinates: min and max, 0..1.
+pub fn fit_uv(ratio: f64, frame_w: f32, frame_h: f32) -> ([f32; 2], [f32; 2]) {
+    let i = fit_inset(ratio, frame_w, frame_h);
+    (
+        [(i.left / 100.0) as f32, (i.top / 100.0) as f32],
+        [(1.0 - i.right / 100.0) as f32, (1.0 - i.bottom / 100.0) as f32],
+    )
 }
 
 /// One entry in the pickers and the number keys: an input, and the view it
@@ -143,6 +156,16 @@ mod tests {
         assert!(close(i.top, 0.0) && close(i.left, 0.0), "{i:?}");
         let ([u0, v0], [u1, v1]) = View::Laptop.uv(1920.0, 1200.0);
         assert!((u0, v0, u1, v1) == (0.0, 0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_reported_3840x768_source_is_cut_exactly_from_the_cards_frame() {
+        let i = fit_inset(3840.0 / 768.0, 3840.0, 2160.0);
+        assert!(close(i.top, 32.22) && close(i.left, 0.0), "{i:?}");
+        let i = fit_inset(1920.0 / 1200.0, 3840.0, 2160.0);
+        assert!(close(i.left, 5.0) && close(i.top, 0.0), "{i:?}");
+        let i = fit_inset(1920.0 / 1080.0, 3840.0, 2160.0);
+        assert!(close(i.left, 0.0) && close(i.top, 0.0), "16:9 fills the frame: {i:?}");
     }
 
     #[test]

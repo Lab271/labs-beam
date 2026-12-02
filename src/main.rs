@@ -13,6 +13,7 @@ mod app;
 mod audio;
 mod artnet;
 mod capture;
+mod card_source;
 mod consent_store;
 mod crop;
 mod developer;

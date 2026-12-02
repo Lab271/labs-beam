@@ -279,6 +279,10 @@ pub struct Beam {
     /// The view each half shows its input in, when that input has fixed
     /// views (`view.rs`): 5:1 or 16:10. Kept in step by `sync_views`.
     views: [Option<View>; 2],
+    /// The capture card's own word on each input's source resolution (#40),
+    /// from `card_source`'s thread; and what `logic` last read from it.
+    card: Arc<Mutex<crate::card_source::Shared>>,
+    card_res: HashMap<String, crate::card_source::Resolution>,
     slots: HashMap<String, Slot>,
     /// Last frame seen per device, for the picker tiles. A snapshot, not a
     /// live preview, so opening the dropdown opens no extra streams.
@@ -449,6 +453,8 @@ impl Beam {
             next_device_poll: Instant::now() + DEVICE_POLL,
             sides: [None, None],
             views,
+            card: crate::card_source::start(),
+            card_res: HashMap::new(),
             slots: HashMap::new(),
             stills: HashMap::new(),
             sweep: crate::thumbs::Sweep::new(),
@@ -1519,6 +1525,35 @@ impl Beam {
         }
     }
 
+    /// Tell the card query which inputs are open, and take in what the cards
+    /// reported (#40). Only SC0710s are asked; a mock never is.
+    fn sync_card_source(&mut self) {
+        let Ok(mut shared) = self.card.lock() else { return };
+        shared.wanted = self.slots.keys().filter(|id| crate::card_source::is_sc0710(id)).cloned().collect();
+        let answers = shared.answers.clone();
+        drop(shared);
+        if answers == self.card_res {
+            return;
+        }
+        for id in self.card_res.keys().chain(answers.keys()).collect::<std::collections::BTreeSet<_>>() {
+            let (was, now) = (self.card_res.get(id), answers.get(id));
+            if was != now {
+                let label = self.devices.iter().find(|d| &d.id == id).map_or_else(|| short_id(id), |d| d.label.clone());
+                let show = |r: Option<&crate::card_source::Resolution>| r.map_or_else(|| "nothing".to_owned(), |(w, h)| format!("{w}x{h}"));
+                log_info!("[Crop] {label}: the card reports {} (was {})", show(now), show(was));
+            }
+        }
+        self.card_res = answers;
+    }
+
+    /// The source's shape as the card reports it, if this input crops at all.
+    fn card_ratio(&self, id: &str) -> Option<f64> {
+        if self.settings.crop_mode(id) == CropMode::Off {
+            return None;
+        }
+        self.card_res.get(id).map(|&(w, h)| f64::from(w) / f64::from(h))
+    }
+
     /// The laptop resolution tip (ADR 0016), as Electron's `updateAspectHint`:
     /// single view, a cropped picture narrower than 16:9 -- a laptop that
     /// could send 3840x768 and fill the wall. Shown for `ASPECT_HINT_FOR`
@@ -1556,6 +1591,10 @@ impl Beam {
         if self.views[0].is_some() || self.settings.crop_mode(id) == CropMode::Off {
             return None;
         }
+        if let Some(ratio) = self.card_ratio(id) {
+            let (w, h) = self.card_res[id];
+            return aspect_hint_due(ratio).then(|| (id.clone(), format!("{w}x{h}")));
+        }
         let crop = self.slots.get(id)?.crop.current()?;
         aspect_hint_due(crop.ratio).then(|| (id.clone(), crop.shape.clone()))
     }
@@ -1566,10 +1605,13 @@ impl Beam {
         let Some(tex) = slot.texture.as_ref() else { return };
         // The black-bar crop as texture coordinates (Electron:
         // object-view-box), then object-fit: contain on what is left. A
-        // fixed view (`view.rs`) is its own crop: nothing detected.
+        // fixed view (`view.rs`) is its own crop: nothing detected. Next,
+        // the source resolution the card reports (#40): exact, no guessing.
+        let [tw, th]: [f32; 2] = tex.size_vec2().into();
         let ([u0, v0], [u1, v1]) = if let Some(view) = view {
-            let [w, h] = tex.size_vec2().into();
-            view.uv(w, h)
+            view.uv(tw, th)
+        } else if let Some(ratio) = id.and_then(|id| self.card_ratio(id)) {
+            crate::view::fit_uv(ratio, tw, th)
         } else {
             let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
             crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv)
@@ -2206,6 +2248,7 @@ impl eframe::App for Beam {
         self.sweep_thumbnails(ctx, now);
         self.sample_health();
         self.detect_references(ctx);
+        self.sync_card_source();
         // Read while the controls are open, so a change made outside Beam
         // shows; an OS mute leaves the unmute button its level.
         if let Some(level) = self.master.tick(Instant::now(), self.dropdown_open) {
