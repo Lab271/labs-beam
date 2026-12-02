@@ -1,5 +1,7 @@
 // Ported from labs-input-viewer's weather.js SKY_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 uniform vec3 iResolution;
 uniform float iTime;
 uniform float uCloud;      // 0..1 cover

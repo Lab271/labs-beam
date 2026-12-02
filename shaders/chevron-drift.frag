@@ -1,4 +1,6 @@
 // Beam's own shader (#37); not ported from Electron.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //
 // Chevron Drift: flat bands folded into chevrons, the two arms of each fold
 // in two shades of one ink, a dark seam between bands. The bands drift slowly
