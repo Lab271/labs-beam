@@ -67,3 +67,10 @@ the query works while the app holds the card ([0006](0006-app-and-wall-setup-liv
 - Every change is logged as `[Crop] ... 5:1 -> 16:10 (picture outside the 5:1 box, matches saved 16:10 box)`.
 - The built-in boxes assume a 16:9 frame, which the wall's cards always deliver; a saved box is relative to whatever frame it was saved from.
 - Automatic is unchanged. Detection stays in the health sample in `logic` (ADR 0052).
+
+**Fixed views (2026-12-02).** Saved boxes still have to *enter* a box from uncropped, and a dark slide whose content fills a box's shape edge to edge can still take it there. For the presenter's card the operator can skip detection altogether: "Show as two inputs, 5:1 and 16:10" in Settings > Inputs (`beamFixedViews` on the input, `view.rs`). The pickers and number keys then offer that input twice, "Presenter 5:1" and "Presenter 16:10", and whoever picks one picks the shape:
+
+- The crop is the view's centred box in the frame (`View::inset`, from the texture's own size), drawn in place of the tracker's. Nothing is detected for it; the Cropping mode is hidden while the switch is on.
+- Still one capture session per card ([0008](0008-one-capture-session-per-device.md)). The view belongs to the half, like volume ([0010](0010-volume-belongs-to-a-side.md)): each half keeps its own, saved as `beamLeftView` / `beamRightView` (`"5:1"`, `"16:10"`), and a half on a split input always has one, 5:1 unless another was picked.
+- A split input takes two number keys in a row, 5:1 first. Switching view on the same input dips like switching input ([0037](0037-transitions-are-interruptible-dips.md)).
+- The laptop tip ([0016](0016-laptop-resolution-hint-off-by-default.md)) is never shown for a fixed view: the shape was chosen, not guessed.

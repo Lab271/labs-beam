@@ -52,6 +52,7 @@ mod track;
 mod transition;
 mod ui_scale;
 mod update;
+mod view;
 mod voronoi;
 mod wave_tank;
 mod weather;

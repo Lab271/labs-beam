@@ -27,6 +27,7 @@ use crate::reference;
 use crate::remote_key;
 use crate::review::Review;
 use crate::transition::{self, Dip};
+use crate::view::{Choice, View};
 use crate::screensaver::{self, Rng, Screensaver};
 use crate::settings::{Layout, Settings, Store};
 use crate::shortcuts::{self, Action};
@@ -275,6 +276,9 @@ pub struct Beam {
     next_device_poll: Instant,
     /// Device id shown on [left, right].
     sides: [Option<String>; 2],
+    /// The view each half shows its input in, when that input has fixed
+    /// views (`view.rs`): 5:1 or 16:10. Kept in step by `sync_views`.
+    views: [Option<View>; 2],
     slots: HashMap<String, Slot>,
     /// Last frame seen per device, for the picker tiles. A snapshot, not a
     /// live preview, so opening the dropdown opens no extra streams.
@@ -433,6 +437,7 @@ impl Beam {
             log_info!("[TestFlags] Weather pinned to canned state {i}: {}", state.label);
             weather_source::inject(Some(state.reading.clone()));
         }
+        let views = [settings.beam_left_view.as_deref(), settings.beam_right_view.as_deref()].map(|k| k.and_then(View::from_key));
         let mut app = Self {
             window_check: crate::window_mode::WindowCheck::new(fullscreen),
             settings,
@@ -443,6 +448,7 @@ impl Beam {
             device_rx: None,
             next_device_poll: Instant::now() + DEVICE_POLL,
             sides: [None, None],
+            views,
             slots: HashMap::new(),
             stills: HashMap::new(),
             sweep: crate::thumbs::Sweep::new(),
@@ -625,9 +631,23 @@ impl Beam {
         self.settings.name_of(&device.id).unwrap_or(&device.label).to_owned()
     }
 
-    /// What the pickers offer and what 1-4 count through.
-    fn enabled_devices(&self) -> Vec<Device> {
-        self.devices.iter().filter(|d| self.settings.is_enabled(&d.id)).cloned().collect()
+    /// What the pickers offer and what 1-4 count through: an input with
+    /// fixed views twice, 5:1 and 16:10 (`view.rs`).
+    fn choices(&self) -> Vec<Choice> {
+        crate::view::choices(&self.devices, &self.settings)
+    }
+
+    /// A half's input name, with its view: "Presenter 5:1".
+    fn side_label(&self, i: usize) -> String {
+        crate::view::label(&self.label_of(self.sides[i].as_ref()), self.views[i])
+    }
+
+    /// Every half on an input with fixed views has one, and no other half
+    /// does: after a switch in Settings, a hot-plug or at startup.
+    fn sync_views(&mut self) {
+        for i in 0..2 {
+            self.views[i] = crate::view::normalise(&self.settings, self.sides[i].as_deref(), self.views[i]);
+        }
     }
 
     // -------------------------------------------------------------- selection
@@ -639,32 +659,35 @@ impl Beam {
         }
     }
 
-    /// Every user-driven switch goes through here, so every one dips.
-    fn set_side(&mut self, i: usize, id: Option<String>) {
-        if self.sides[i] != id {
+    /// Every user-driven switch goes through here, so every one dips -- a
+    /// change of view on the same input too.
+    fn set_side(&mut self, i: usize, id: Option<String>, view: Option<View>) {
+        if self.sides[i] != id || self.views[i] != view {
             let from = self.sides[i].take();
             self.dips[i].switch(from);
             self.sides[i] = id;
+            self.views[i] = view;
         }
     }
 
-    fn select(&mut self, id: String, side: Side) {
+    fn select(&mut self, choice: Choice, side: Side) {
         let side = if self.settings.multi_view { side } else { Side::Both };
         if matches!(side, Side::Left | Side::Both) {
-            self.set_side(0, Some(id.clone()));
+            self.set_side(0, Some(choice.id.clone()), choice.view);
         }
         if matches!(side, Side::Right | Side::Both) {
-            self.set_side(1, Some(id.clone()));
+            self.set_side(1, Some(choice.id.clone()), choice.view);
         }
         if !self.dropdown_open {
-            self.toast = Some((self.label_of(Some(&id)), Instant::now()));
+            let label = crate::view::label(&self.label_of(Some(&choice.id)), choice.view);
+            self.toast = Some((label, Instant::now()));
         }
     }
 
     fn set_multi_view(&mut self, on: bool) {
         self.settings.multi_view = on;
         if !on {
-            self.set_side(1, self.sides[0].clone());
+            self.set_side(1, self.sides[0].clone(), self.views[0]);
         }
     }
 
@@ -1382,8 +1405,8 @@ impl Beam {
     fn run(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::SelectInput(i) => {
-                if let Some(d) = self.enabled_devices().get(i) {
-                    self.select(d.id.clone(), Side::Both);
+                if let Some(c) = self.choices().get(i).cloned() {
+                    self.select(c, Side::Both);
                 }
             }
             Action::LayoutDual => self.settings.layout_mode = Some(Layout::Dual),
@@ -1460,7 +1483,7 @@ impl Beam {
                 let since = *self.board_since[i].get_or_insert(now);
                 let down = self.down_since[i].map(|t| now.saturating_duration_since(t));
                 let in_use = self.sides[i].as_ref().and_then(|id| self.slots.get(id).map(|s| in_use_shown(s, self.device_wanted(id)))).unwrap_or(false);
-                let rows = screensaver::board_rows(&self.label_of(self.sides[i].as_ref()), down, in_use);
+                let rows = screensaver::board_rows(&self.side_label(i), down, in_use);
                 let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
                 let caption = if in_use { screensaver::IN_USE_CAPTION } else { screensaver::PRESENTER_BOOTH };
                 screensaver::paint_split_flap(&clipped, half, &rows, Some(caption),
@@ -1469,7 +1492,7 @@ impl Beam {
                 self.board_since[i] = None;
                 // While a dip fades, the outgoing input; then the new one.
                 let id = dip.fading().map(str::to_owned).or_else(|| self.sides[i].clone());
-                self.paint_input(&clipped, half, id.as_deref(), opacity);
+                self.paint_input(&clipped, half, id.as_deref(), self.views[i], opacity);
             }
             let black = dip.black().max(1.0 - opacity);
             if black > 0.0 {
@@ -1529,7 +1552,8 @@ impl Beam {
             return None;
         }
         let id = self.sides[0].as_ref()?;
-        if self.settings.crop_mode(id) == CropMode::Off {
+        // A fixed view is a shape someone chose; the tip is for a guess.
+        if self.views[0].is_some() || self.settings.crop_mode(id) == CropMode::Off {
             return None;
         }
         let crop = self.slots.get(id)?.crop.current()?;
@@ -1537,13 +1561,19 @@ impl Beam {
     }
 
     /// One input, cropped of its black bars and fitted inside `half`.
-    fn paint_input(&self, painter: &egui::Painter, half: Rect, id: Option<&str>, opacity: f32) {
+    fn paint_input(&self, painter: &egui::Painter, half: Rect, id: Option<&str>, view: Option<View>, opacity: f32) {
         let Some(slot) = id.and_then(|id| self.slots.get(id)) else { return };
         let Some(tex) = slot.texture.as_ref() else { return };
         // The black-bar crop as texture coordinates (Electron:
-        // object-view-box), then object-fit: contain on what is left.
-        let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
-        let ([u0, v0], [u1, v1]) = crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv);
+        // object-view-box), then object-fit: contain on what is left. A
+        // fixed view (`view.rs`) is its own crop: nothing detected.
+        let ([u0, v0], [u1, v1]) = if let Some(view) = view {
+            let [w, h] = tex.size_vec2().into();
+            view.uv(w, h)
+        } else {
+            let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
+            crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv)
+        };
         let size = tex.size_vec2() * vec2(u1 - u0, v1 - v0);
         let scale = (half.width() / size.x).min(half.height() / size.y);
         let px_scale = scale * painter.ctx().pixels_per_point();
@@ -1652,9 +1682,9 @@ impl Beam {
 
     fn dropdown(&mut self, ctx: &egui::Context, rect: Rect) {
         let (pickers, chips) = picker_plan(self.settings.layout(), self.settings.multi_view);
-        let mut clicked: Option<(String, Side)> = None;
+        let mut clicked: Option<(Choice, Side)> = None;
         let mut open_settings = false;
-        let enabled = self.enabled_devices();
+        let enabled = self.choices();
         let mut layout = self.settings.layout();
         let mut multi = self.settings.multi_view;
         // Edited as locals: the picker columns below borrow self.
@@ -1698,21 +1728,19 @@ impl Beam {
                     ui.add_space(8.0 * s);
                     ui.columns(pickers.len(), |cols| {
                         for (col, (title, side)) in cols.iter_mut().zip(&pickers) {
-                            let current = match side {
-                                Side::Right => self.sides[1].as_ref(),
-                                _ => self.sides[0].as_ref(),
-                            };
+                            let half = usize::from(*side == Side::Right);
+                            let current = Choice { id: self.sides[half].clone().unwrap_or_default(), view: self.views[half] };
                             col.label(egui::RichText::new(*title).small().weak());
-                            col.label(egui::RichText::new(self.label_of(current)).strong());
+                            col.label(egui::RichText::new(self.side_label(half)).strong());
                             let tile_sz = crate::ui_scale::tile_size(s, col.available_width(), enabled.len(), col.spacing().item_spacing.x, rect.height());
                             egui::ScrollArea::horizontal().id_salt(title).show(col, |ui| {
                                 ui.horizontal(|ui| {
-                                    for (idx, d) in enabled.iter().enumerate() {
-                                        let selected = current == Some(&d.id);
+                                    for (idx, c) in enabled.iter().enumerate() {
+                                        let selected = current == *c;
                                         let chip = chips.then(|| shortcuts::input_key_for(idx)).flatten();
-                                        let label = self.label_of(Some(&d.id));
-                                        if tile(ui, &label, self.stills.get(&d.id), selected, chip, tile_sz, s, ppp).clicked() {
-                                            clicked = Some((d.id.clone(), *side));
+                                        let label = crate::view::label(&self.label_of(Some(&c.id)), c.view);
+                                        if tile(ui, &label, self.stills.get(&c.id), selected, chip, tile_sz, s, ppp).clicked() {
+                                            clicked = Some((c.clone(), *side));
                                         }
                                     }
                                     if self.devices.is_empty() {
@@ -1759,8 +1787,8 @@ impl Beam {
         if multi != self.settings.multi_view {
             self.set_multi_view(multi);
         }
-        if let Some((id, side)) = clicked {
-            self.select(id, side);
+        if let Some((choice, side)) = clicked {
+            self.select(choice, side);
         }
     }
 
@@ -2229,6 +2257,7 @@ impl eframe::App for Beam {
         self.update_frames(&ctx, frame);
         self.warm_savers(&ctx, frame, now);
 
+        self.sync_views();
         self.step_transitions(dt);
         self.paint_wall(ui, rect, now, dt);
 
@@ -2292,9 +2321,17 @@ impl eframe::App for Beam {
         // The halves' current inputs are part of settings (leftDeviceId /
         // rightDeviceId). Not overwritten with None before a side has an
         // input: that is how Electron once forgot the wall's input on restart.
+        self.sync_views();
         for (i, saved) in [&mut self.settings.left_device_id, &mut self.settings.right_device_id].into_iter().enumerate() {
             if self.sides[i].is_some() {
                 saved.clone_from(&self.sides[i]);
+            }
+        }
+        // Alongside, each half's view; only while it has one, so a file
+        // without fixed views gains no keys.
+        for (i, saved) in [&mut self.settings.beam_left_view, &mut self.settings.beam_right_view].into_iter().enumerate() {
+            if let Some(v) = self.views[i] {
+                *saved = Some(v.key().to_owned());
             }
         }
         if self.settings != before {
