@@ -1502,9 +1502,9 @@ mod tests {
         let lat = lattice(5, 0.6);
         let mut crossings = 0;
         for lf in lat.leaves.iter().filter(|l| l.orient == Orient::Cross) {
-            for sid in lf.first..lf.first + 2 * lf.n {
+            for seg in &lat.segs[lf.first..lf.first + 2 * lf.n] {
                 crossings += 1;
-                assert!((lat.segs[sid].len - lf.n as f32).abs() < 1e-6);
+                assert!((seg.len - lf.n as f32).abs() < 1e-6);
             }
         }
         assert!(crossings > 40);
