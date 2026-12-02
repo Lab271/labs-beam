@@ -11,7 +11,7 @@ incident.
 ## Commands
 
 ```bash
-cargo test                                   # ~370 tests, no GPU needed
+cargo test                                   # ~730 tests, no GPU needed
 cargo clippy --all-targets -- -D warnings    # CI fails on any warning
 cargo run --release -- --mock=2 --hud        # two synthetic inputs, no hardware
 BEAM_SCREENSHOT=/tmp/x.png BEAM_OPEN=settings cargo run --release -- --mock=2
@@ -48,9 +48,10 @@ the first run after a rebuild sometimes never produces the PNG; run it again.
 
 ## The wall
 
-Windows 11, user `sbpla`, `ssh sbpla@sbpvideowall.local`. Two Elgato 4K60
-Pro MK.2 cards (PCIe x4 Gen2 each, separate root ports), NVIDIA RTX PRO
-4000. Its startup script is in `LAB271/labs-videowall-config`.
+Windows 11. Two Elgato 4K60 Pro MK.2 cards (PCIe x4 Gen2 each, separate
+root ports), NVIDIA RTX PRO 4000. The SSH login and the user are in
+`LAB271/labs-videowall-config` (private), in `acceptance/beam.md`. Its startup
+script is there too.
 
 - **Paths:** Beam installs to `%LocalAppData%\Beam`; settings and logs are
   in `%APPDATA%\Beam`.

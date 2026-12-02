@@ -1,5 +1,7 @@
 // Ported from labs-input-viewer's voronoi.js FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 uniform vec3 iResolution;
 uniform float iTime;
 uniform float uCellSize;    // world units per grid cell -- sets cell density
@@ -125,6 +127,29 @@ vec2  rand2(vec2 p)  { uint h = hashU(floatBitsToUint(p));
                        return vec2(hashF(h), hashF(hashU(h))); }
 
 
+// The simplex noise below (mod289, permute289, taylorInvSqrt, snoise, snoised)
+// is from webgl-noise, https://github.com/stegu/webgl-noise, renamed in places:
+//
+// Copyright (C) 2011 by Ashima Arts (Simplex noise)
+// Copyright (C) 2011-2016 by Stefan Gustavson (Classic noise and others)
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
 vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec3 permute289(vec3 x) { return mod289(((x * 34.0) + 1.0) * x); }
@@ -173,10 +198,15 @@ vec2 cellSite(vec2 g, float t) {
   return g + 0.5 + rad * vec2(cos(ang), sin(ang));
 }
 
-// Inigo Quilez, "Voronoi edges" (2011). Pass one finds the owning site over the
-// 3x3 neighbourhood; pass two measures the perpendicular distance from the
-// sample point to the bisector between that site and each neighbour, over 5x5
-// because a cell two buckets away can still own the nearest edge.
+// After Inigo Quilez, "Voronoi - distances" / "Voronoi edges" (2011-2013):
+// https://iquilezles.org/articles/voronoilines/ (Shadertoy ldl3W8). The two-pass
+// structure, the loop bounds and the bisector formula are his; the site
+// jitter, the animation and the rest of the shader are Beam's.
+//
+// Pass one finds the owning site over the 3x3 neighbourhood; pass two measures
+// the perpendicular distance from the sample point to the bisector between
+// that site and each neighbour, over 5x5 because a cell two buckets away can
+// still own the nearest edge.
 //
 // The bisector distance is the reason for the second pass. The old shader used
 // sqrt(F2) - sqrt(F1), which is not the distance to the boundary: it collapses

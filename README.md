@@ -8,6 +8,7 @@ on a 6000x1200 wall. When nothing is plugged in it shows a split-flap
   rewrite of the Electron Input Viewer
   ([`LAB271/labs-input-viewer`](https://github.com/LAB271/labs-input-viewer)).
 - **What it ships as:** one binary (~16 MB), no Chromium, Windows and macOS.
+- **Status:** maintained by Lab271 for its video wall; issues are welcome, no support is promised. See [SECURITY.md](SECURITY.md).
 - **Its design:** recorded decision by decision in [`docs/adr`](docs/adr/README.md).
 
 ```sh
@@ -183,4 +184,8 @@ it only offers BGRA, which nokhwa's AVFoundation backend rejects.
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The third-party
+code and fonts in the binaries, and their licences, are listed in
+`THIRD-PARTY-LICENSES.html`, which ships in both installers; the notices for
+code copied into the shaders are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+This software is based in part on the work of the Independent JPEG Group.

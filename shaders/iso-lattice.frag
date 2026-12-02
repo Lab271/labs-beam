@@ -1,4 +1,6 @@
 // Beam's own shader (#37); not ported from Electron.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //
 // Iso Lattice: a honeycomb of isometric cubes in line work. Each cell is a
 // cube seen from above or below (three edges from the centre to alternate

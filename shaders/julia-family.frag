@@ -1,4 +1,6 @@
 // Ported from labs-input-viewer's julia-family.js; Beam's own source since #10 (2026-10).
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 
 vec3 cosinePalette(float t, vec3 phase) {
   return 0.5 + 0.5 * cos(6.28318530718 * (t + phase));
