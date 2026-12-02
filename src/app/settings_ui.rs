@@ -316,9 +316,15 @@ impl Beam {
                 ui.end_row();
 
                 for (d, (enabled, state)) in devices.iter().zip(states) {
-                    let key = status::input_key_label(enabled.then_some(enabled_index));
+                    // An input with fixed views takes two keys, 5:1 then 16:10.
+                    let split = self.settings.fixed_views(&d.id);
+                    let key = if *enabled && split {
+                        format!("{}/{}", status::input_key_label(Some(enabled_index)), status::input_key_label(Some(enabled_index + 1)))
+                    } else {
+                        status::input_key_label(enabled.then_some(enabled_index)).to_owned()
+                    };
                     if *enabled {
-                        enabled_index += 1;
+                        enabled_index += if split { 2 } else { 1 };
                     }
                     input_cell(ui, 0, s, |ui| {
                         ui.label(egui::RichText::new(key).monospace().strong());
@@ -385,10 +391,21 @@ impl Beam {
                     ui.vertical(|ui| {
                         ui.set_max_width(NAME_WIDTH * s);
                         self.references_cell(ui, &d.id);
-                        ui.horizontal_top(|ui| {
-                            ui.weak("Cropping:");
-                            self.crop_cell(ui, &d.id);
-                        });
+                        let mut split = self.settings.fixed_views(&d.id);
+                        if ui.checkbox(&mut split, "Show as two inputs, 5:1 and 16:10")
+                            .on_hover_text("For a presenter's laptop: whoever picks the input picks the shape, and the crop is fixed. A dark slide can never resize the picture.")
+                            .changed()
+                        {
+                            self.settings.input_mut(&d.id).beam_fixed_views = split.then_some(true);
+                        }
+                        if split {
+                            ui.label(egui::RichText::new("Cropping: fixed by the shape picked").small().weak());
+                        } else {
+                            ui.horizontal_top(|ui| {
+                                ui.weak("Cropping:");
+                                self.crop_cell(ui, &d.id);
+                            });
+                        }
                         ui.add_space(4.0 * s);
                     });
                     ui.end_row();
@@ -871,7 +888,7 @@ impl Beam {
         for (i, half) in halves {
             let r = map(half);
             p.rect_filled(r, 0.0, Color32::from_rgb(34, 38, 48));
-            let text = self.label_of(self.sides[i].as_ref());
+            let text = self.side_label(i);
             p.text(r.center(), Align2::CENTER_CENTER, text, crate::ui_scale::font(12.0, ui_s, ppp), Color32::from_gray(200));
         }
         if let (Some(logo), Some(r)) = (&self.logo, logo_at) {

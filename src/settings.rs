@@ -70,6 +70,10 @@ pub struct InputSettings {
     /// until the operator picks a mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beam_crop_mode: Option<Value>,
+    /// Offer this input as two, 5:1 and 16:10, each with a fixed crop
+    /// (`view.rs`). Beam-only; never written until switched on.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub beam_fixed_views: Option<bool>,
     /// The boxes saved for this input, `[{name, top, right, bottom, left}]`
     /// in percent of the frame. Kept as JSON so an entry Beam cannot read is
     /// written back in place, never dropped or reordered. Never written until
@@ -82,7 +86,7 @@ pub struct InputSettings {
 
 impl Default for InputSettings {
     fn default() -> Self {
-        Self { name: None, enabled: true, audio_device: None, beam_crop_mode: None, beam_crop_boxes: None, extra: Map::new() }
+        Self { name: None, enabled: true, audio_device: None, beam_crop_mode: None, beam_fixed_views: None, beam_crop_boxes: None, extra: Map::new() }
     }
 }
 
@@ -180,6 +184,12 @@ pub struct Settings {
     pub beam_ui_scale: Option<Value>,
     pub left_device_id: Option<String>,
     pub right_device_id: Option<String>,
+    /// The view each half shows its input in, `"5:1"` or `"16:10"`, when that
+    /// input has fixed views (`view.rs`). Beam-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_left_view: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_right_view: Option<String>,
     /// The input both halves start on. None: the first enabled one.
     pub default_input_id: Option<String>,
     pub inputs: BTreeMap<String, InputSettings>,
@@ -220,6 +230,8 @@ impl Default for Settings {
             system_volume: None,
             beam_ui_scale: None,
             left_device_id: None,
+            beam_left_view: None,
+            beam_right_view: None,
             right_device_id: None,
             default_input_id: None,
             inputs: BTreeMap::new(),
@@ -241,6 +253,11 @@ impl Settings {
     /// `state.settings.inputs[deviceId] ??= { enabled: true }`.
     pub fn input_mut(&mut self, id: &str) -> &mut InputSettings {
         self.inputs.entry(id.to_owned()).or_default()
+    }
+
+    /// Is this input offered as 5:1 and 16:10 (`view.rs`)?
+    pub fn fixed_views(&self, id: &str) -> bool {
+        self.inputs.get(id).and_then(|i| i.beam_fixed_views).unwrap_or(false)
     }
 
     pub fn is_enabled(&self, id: &str) -> bool {
