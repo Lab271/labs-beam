@@ -1,4 +1,6 @@
 // Ported from labs-input-viewer's plasma.js; Beam's own source since #10 (2026-10).
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 
 // Fragment shaders: pixel coordinate -> world space. Needs iResolution.
 vec2 worldFromFrag(vec2 fragCoord, vec2 resolution) {

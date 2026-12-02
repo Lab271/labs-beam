@@ -649,7 +649,7 @@ impl Beam {
             egui::Grid::new("settings-artnet").num_columns(2).spacing([16.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.label("Relay URL");
                 let url = ui.add(egui::TextEdit::singleline(&mut self.settings.artnet_url)
-                    .hint_text("https://spacelights.lab271.io").desired_width(320.0 * s));
+                    .hint_text("http://artnet-relay.local:8000").desired_width(320.0 * s));
                 editing_url = url.has_focus();
                 if url.lost_focus() {
                     self.settings.artnet_url = self.settings.artnet_url.trim().to_owned();
