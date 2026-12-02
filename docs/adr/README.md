@@ -52,7 +52,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0013](0013-reopen-by-releasing-the-device-with-two-backoffs.md) | Reopen a sick device by releasing it fully, on separate backoffs for faults and for dark | Accepted | Keep | Done |
 | [0014](0014-detect-no-signal-against-references.md) | Detect no-signal by comparing against operator-captured reference screenshots | Accepted -- but dormant on the wall | Port, off the video path | Done |
 | [0015](0015-crop-black-bars-by-snapping-to-shapes.md) | Crop the card's black bars by snapping to known shapes | Accepted | Keep, and reconsider the source | Partial |
-| [0016](0016-laptop-resolution-hint-off-by-default.md) | Keep the "set your laptop to 3840x768" hint off by default | Accepted (premise weakened since 2026-10-02) | Keep | Not started |
+| [0016](0016-laptop-resolution-hint-off-by-default.md) | Keep the "set your laptop to 3840x768" hint off by default | Accepted (premise weakened since 2026-10-02) | Keep | Done |
 | [0017](0017-freeze-shows-the-live-picture.md) | Freeze shows exactly the picture that was live | Accepted | Adapt | Done |
 | [0018](0018-composite-on-the-gpu.md) | Composite video on the GPU, with good downscaling | Accepted (Electron: CSS `<video>`; WebGPU path evaluated and not adopted) | Drop (decided by the platform) | Done |
 | [0019](0019-one-no-signal-state-machine.md) | One no-signal state machine per side, with a downtime clock | Accepted | Keep | Done |
@@ -64,7 +64,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0020](0020-split-flap-board-is-the-no-signal-display.md) | The split-flap board is the no-signal display, not a screensaver | Accepted | Keep | Done |
 | [0021](0021-screensaver-registry-contract.md) | Screensavers are modules behind one synchronous contract, with a safe fallback | Accepted | Keep | Partial |
 | [0022](0022-seed-every-activation.md) | Seed every activation from the clock, log the seed, and perturb within curated ranges | Accepted | Adapt | Partial |
-| [0023](0023-start-after-5-min-rotate-every-10.md) | Start a screensaver after 5 minutes dark, rotate every 10, never repeat the last | Accepted -- dismissal is Open | Keep; Decide on dismissal | Partial |
+| [0023](0023-start-after-5-min-rotate-every-10.md) | Start a screensaver after 5 minutes dark, rotate every 10, never repeat the last | Accepted | Keep | Partial |
 | [0024](0024-scale-by-area-and-room.md) | Scale savers by area and by room light, not by axis | Accepted | Keep | Done |
 | [0025](0025-hdr-post-chain-owns-tonemapping.md) | An HDR post chain owns tonemapping; savers emit linear HDR; supersample in the shader | Accepted | Keep | Partial |
 | [0026](0026-share-glsl-and-work-in-world-space.md) | Share GLSL through one library, and work in world space divided by the short axis | Accepted | Keep | Partial |

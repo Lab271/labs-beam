@@ -6,7 +6,7 @@ from that commit.
 
 ## Decisions to make before porting
 
-D1 and D3-D6 decided 2026-10-13; see the ADRs' "Decided" sections.
+D1 and D3-D6 decided 2026-10-13, D2 on 2026-12-02; see the ADRs' "Decided" sections.
 
 | # | Question | ADR |
 |---|---|---|

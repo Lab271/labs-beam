@@ -96,6 +96,11 @@ pub struct Settings {
     /// Crop the capture card's black bars (ADR 0015). On by default, as in
     /// Electron; `false` in settings.json turns it off.
     pub crop_letterbox: bool,
+    /// The "set your laptop to 3840 x 768" tip (ADR 0016), Electron's key.
+    /// Off by default, as in Electron: a resolution change once cost the
+    /// wall its picture.
+    #[serde(deserialize_with = "lenient")]
+    pub aspect_hint: bool,
     /// Switches and layout changes are instant (ADR 0037). Electron read
     /// the OS `prefers-reduced-motion`; egui has no such query, so it is a
     /// setting. Electron ignores the key.
@@ -190,6 +195,7 @@ impl Default for Settings {
             multi_view: true,
             center_gap: 60.0,
             crop_letterbox: true,
+            aspect_hint: false,
             reduced_motion: false,
             logo_width: None,
             disabled_screensavers: Vec::new(),
@@ -693,6 +699,14 @@ mod tests {
         s.set_crop_mode("y", CropMode::Automatic);
         assert_eq!(s.crop_mode("y"), CropMode::Automatic);
         assert_eq!(serde_json::to_value(&s).unwrap()["inputs"]["y"]["beamCropMode"], "automatic");
+    }
+
+    #[test]
+    fn aspect_hint_is_off_unless_true() {
+        assert!(!Settings::default().aspect_hint);
+        assert!(parse(r#"{"aspectHint":true}"#).unwrap().aspect_hint);
+        // Electron checks `=== true`; anything else is off, not a corrupt file.
+        assert!(!parse(r#"{"aspectHint":"yes"}"#).unwrap().aspect_hint);
     }
 
     #[test]

@@ -766,6 +766,11 @@ impl Beam {
             }
             ui.end_row();
 
+            ui.label("Laptop tip");
+            ui.checkbox(&mut self.settings.aspect_hint, "In single view, suggest 3840 x 768 to a laptop that does not fill the wall")
+                .on_hover_text("Shown for 15 s when a cropped picture is narrower than 16:9. Off by default: on the old HDBaseT link a resolution change lost the picture (ADR 0016).");
+            ui.end_row();
+
             ui.label("Motion");
             ui.checkbox(&mut self.settings.reduced_motion, "Reduce motion: switch inputs and views instantly");
             ui.end_row();
