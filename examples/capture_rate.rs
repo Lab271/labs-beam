@@ -7,6 +7,7 @@
 //! capture_rate --match "Game Capture" --seconds 20          # every match, one process
 //! capture_rate --match "Game Capture" --nth 0 --seconds 20  # only the first match
 //! capture_rate --formats --match Blackmagic                 # every native format (Windows)
+//! capture_rate --dshow --match Blackmagic                   # the same through DirectShow
 //! ```
 //!
 //! `--formats` skips nokhwa: it lists every media type each matching
@@ -43,6 +44,11 @@ fn main() {
     });
     let _ = rx.recv_timeout(Duration::from_secs(30));
 
+    if args.iter().any(|a| a == "--dshow") {
+        #[cfg(windows)]
+        formats::dshow(&pattern);
+        return;
+    }
     if args.iter().any(|a| a == "--formats") {
         #[cfg(windows)]
         formats::run(&pattern);
@@ -134,6 +140,80 @@ mod formats {
                 println!("   {}", string(&a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK));
                 device(&a);
             }
+        }
+    }
+
+    /// DirectShow's view of each matching device: every capability of its
+    /// capture pin (Chromium falls back to DirectShow where Media Foundation
+    /// cannot open a device).
+    pub fn dshow(pattern: &str) {
+        use windows::Win32::Media::DirectShow::{IAMStreamConfig, IBaseFilter, ICreateDevEnum, IPin, PINDIR_OUTPUT};
+        use windows::Win32::System::Com::StructuredStorage::IPropertyBag;
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IEnumMoniker, IMoniker};
+        use windows::Win32::System::Variant::VARIANT;
+        use windows::core::{BSTR, Interface, w};
+        const CLSID_SYSTEM_DEVICE_ENUM: GUID = GUID::from_u128(0x62be5d10_60eb_11d0_bd3b_00a0c911ce86);
+        const VIDEO_INPUT_CATEGORY: GUID = GUID::from_u128(0x860bb310_5d01_11d0_bd3b_00a0c911ce86);
+        const FORMAT_VIDEO_INFO2: GUID = GUID::from_u128(0xf72a76a0_eb0a_11d0_ace4_0000c0cc16ba);
+        let r = (|| -> windows::core::Result<()> { unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let devenum: ICreateDevEnum = CoCreateInstance(&CLSID_SYSTEM_DEVICE_ENUM, None, CLSCTX_INPROC_SERVER)?;
+            let mut en: Option<IEnumMoniker> = None;
+            devenum.CreateClassEnumerator(&VIDEO_INPUT_CATEGORY, &mut en, 0)?;
+            let Some(en) = en else { return Ok(()) };
+            loop {
+                let mut m: [Option<IMoniker>; 1] = [None];
+                if en.Next(&mut m, None).is_err() { break }
+                let Some(moniker) = m[0].take() else { break };
+                let Ok(bag) = moniker.BindToStorage::<_, _, IPropertyBag>(None, None) else { continue };
+                let read = |key| {
+                    let mut v = VARIANT::default();
+                    if bag.Read(key, &mut v, None).is_err() { return String::new() }
+                    BSTR::try_from(&v).map(|b| b.to_string()).unwrap_or_default()
+                };
+                let name = read(w!("FriendlyName"));
+                if !name.to_lowercase().contains(pattern) { continue }
+                println!("== {name}");
+                println!("   {}", read(w!("DevicePath")));
+                let filter: IBaseFilter = match moniker.BindToObject(None, None) {
+                    Ok(f) => f,
+                    Err(e) => { println!("   bind failed: {e}"); continue }
+                };
+                let pins = filter.EnumPins()?;
+                loop {
+                    let mut p: [Option<IPin>; 1] = [None];
+                    if pins.Next(&mut p, None).is_err() { break }
+                    let Some(pin) = p[0].take() else { break };
+                    if pin.QueryDirection().ok() != Some(PINDIR_OUTPUT) { continue }
+                    let id = pin.QueryId().map(|s| s.to_string().unwrap_or_default()).unwrap_or_default();
+                    let Ok(cfg) = pin.cast::<IAMStreamConfig>() else { println!("   pin {id}: no IAMStreamConfig"); continue };
+                    let (mut n, mut size) = (0i32, 0i32);
+                    cfg.GetNumberOfCapabilities(&mut n, &mut size)?;
+                    println!("   pin {id}: {n} capabilities");
+                    let mut caps = vec![0u8; size.max(0) as usize + 64];
+                    for i in 0..n {
+                        let mut mt: *mut AM_MEDIA_TYPE = std::ptr::null_mut();
+                        if let Err(e) = cfg.GetStreamCaps(i, &mut mt, caps.as_mut_ptr()) {
+                            println!("   [{i}] {e}");
+                            continue;
+                        }
+                        let t = &*mt;
+                        let fmt = std::slice::from_raw_parts(t.pbFormat, t.cbFormat as usize);
+                        let at = |o: usize| fmt.get(o..o + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).unwrap_or(0);
+                        let per = fmt.get(40..48).map(|b| i64::from_le_bytes(b.try_into().unwrap())).unwrap_or(0);
+                        let bmi = if t.formattype == FORMAT_VIDEO_INFO2 { 72 } else { 48 };
+                        let fps = if per > 0 { 10_000_000.0 / per as f64 } else { 0.0 };
+                        println!("   [{i}] {} {}x{} @ {fps:.3}{}", fourcc(t.subtype), at(bmi + 4), at(bmi + 8),
+                            if t.formattype == FORMAT_VIDEO_INFO2 { " (VideoInfo2)" } else { "" });
+                        if !t.pbFormat.is_null() { CoTaskMemFree(Some(t.pbFormat as *const _)) }
+                        CoTaskMemFree(Some(mt as *const _));
+                    }
+                }
+            }
+            Ok(())
+        } })();
+        if let Err(e) = r {
+            eprintln!("DirectShow: {e}");
         }
     }
 
