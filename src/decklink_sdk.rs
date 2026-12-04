@@ -45,10 +45,18 @@ pub const ATTR_PERSISTENT_ID: u32 = 0x7065_6964; // 'peid'
 pub const ATTR_TOPOLOGICAL_ID: u32 = 0x746F_6964; // 'toid'
 pub const ATTR_DEVICE_HANDLE: u32 = 0x6465_7668; // 'devh'
 pub const ATTR_SUPPORTS_INPUT_FORMAT_DETECTION: u32 = 0x696E_6664; // 'infd'
+pub const ATTR_PROFILE_ID: u32 = 0x7072_6964; // 'prid': '4dhd' and the like
+pub const ATTR_DUPLEX: u32 = 0x6475_7078; // 'dupx': 'dxha' half, 'dxfu' full, 'dxin' inactive
+pub const ATTR_VIDEO_INPUT_CONNECTIONS: u32 = 0x7669_636E; // 'vicn': bit field
+pub const ATTR_VIDEO_OUTPUT_CONNECTIONS: u32 = 0x766F_636E; // 'vocn'
+// BMDDeckLinkConfigurationID
+pub const CONFIG_VIDEO_INPUT_CONNECTION: u32 = 0x7669_636E; // 'vicn'
 // BMDDeckLinkStatusID
 pub const STATUS_DETECTED_VIDEO_INPUT_MODE: u32 = 0x6476_696D; // 'dvim'
 pub const STATUS_CURRENT_VIDEO_INPUT_MODE: u32 = 0x6376_696D; // 'cvim'
 pub const STATUS_VIDEO_INPUT_SIGNAL_LOCKED: u32 = 0x7669_736C; // 'visl'
+pub const STATUS_BUSY: u32 = 0x6275_7379; // 'busy': 1 capturing, 2 playing out
+pub const STATUS_DETECTED_SDI_LINK: u32 = 0x6473_6C63; // 'dslc'
 
 /// Any display mode will do to start with: format detection switches to
 /// the source's own on the first frame.
@@ -76,6 +84,14 @@ pub unsafe trait IDeckLinkProfileAttributes: IUnknown {
 #[interface("5F558200-4028-49BC-BEAC-DB3FA4A96E46")]
 pub unsafe trait IDeckLinkStatus: IUnknown {
     pub fn GetFlag(&self, id: u32, value: *mut i32) -> HRESULT;
+    pub fn GetInt(&self, id: u32, value: *mut i64) -> HRESULT;
+}
+
+#[interface("912F634B-2D4E-40A4-8AAB-8D80B73F1289")]
+pub unsafe trait IDeckLinkConfiguration: IUnknown {
+    pub fn SetFlag(&self, id: u32, value: i32) -> HRESULT;
+    pub fn GetFlag(&self, id: u32, value: *mut i32) -> HRESULT;
+    pub fn SetInt(&self, id: u32, value: i64) -> HRESULT;
     pub fn GetInt(&self, id: u32, value: *mut i64) -> HRESULT;
 }
 

@@ -395,6 +395,16 @@ mod decklink_probe {
                     int(ATTR_SUB_DEVICE_INDEX), int(ATTR_PERSISTENT_ID).map(|v| format!("{v:x}")),
                     int(ATTR_TOPOLOGICAL_ID).map(|v| format!("{v:x}")), detect != 0);
                 println!("    handle {handle}");
+                let code = |id| int(id).map(|v| format!("'{}'", fourcc(v as u32))).unwrap_or_else(|_| "-".into());
+                println!("    profile {}, duplex {}, input connections {:?}, output connections {:?}",
+                    code(ATTR_PROFILE_ID), code(ATTR_DUPLEX),
+                    int(ATTR_VIDEO_INPUT_CONNECTIONS).map(|v| format!("{v:#x}")),
+                    int(ATTR_VIDEO_OUTPUT_CONNECTIONS).map(|v| format!("{v:#x}")));
+            }
+            if let Ok(c) = deck.cast::<IDeckLinkConfiguration>() {
+                let mut v = 0i64;
+                let r = c.GetInt(CONFIG_VIDEO_INPUT_CONNECTION, &mut v);
+                println!("    configured input connection {v:#x} ({r:?})");
             }
             if let Ok(s) = deck.cast::<IDeckLinkStatus>() {
                 let (mut locked, mut detected, mut current) = (0i32, 0i64, 0i64);
@@ -403,6 +413,10 @@ mod decklink_probe {
                 let c = s.GetInt(STATUS_CURRENT_VIDEO_INPUT_MODE, &mut current);
                 println!("    signal locked {} ({l:?}), detected mode '{}' ({d:?}), current mode '{}' ({c:?})",
                     locked != 0, fourcc(detected as u32), fourcc(current as u32));
+                let (mut busy, mut link) = (0i64, 0i64);
+                let b = s.GetInt(STATUS_BUSY, &mut busy);
+                let k = s.GetInt(STATUS_DETECTED_SDI_LINK, &mut link);
+                println!("    busy {busy:#x} ({b:?}), detected SDI link '{}' ({k:?})", fourcc(link as u32));
             }
         }
     }
