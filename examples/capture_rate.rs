@@ -8,6 +8,8 @@
 //! capture_rate --match "Game Capture" --nth 0 --seconds 20  # only the first match
 //! capture_rate --formats --match Blackmagic                 # every native format (Windows)
 //! capture_rate --dshow --match Blackmagic                   # the same through DirectShow
+//! capture_rate --decklink                                   # DeckLink inputs, status only
+//! capture_rate --decklink --nth 0 --seconds 6               # ...and capture one
 //! ```
 //!
 //! `--formats` skips nokhwa: it lists every media type each matching
@@ -44,6 +46,11 @@ fn main() {
     });
     let _ = rx.recv_timeout(Duration::from_secs(30));
 
+    if args.iter().any(|a| a == "--decklink") {
+        #[cfg(windows)]
+        decklink_probe::run(nth, seconds);
+        return;
+    }
     if args.iter().any(|a| a == "--dshow") {
         #[cfg(windows)]
         formats::dshow(&pattern);
@@ -325,6 +332,161 @@ mod formats {
                 }
             }
             Err("no frame in 3 s".into())
+        }
+    }
+}
+
+#[cfg(windows)]
+#[path = "../src/decklink_sdk.rs"]
+mod decklink_sdk;
+
+/// The DeckLink API's view of the inputs (#110): what each is, whether it
+/// sees a signal and in which mode, and -- for `--nth` -- a capture with
+/// format detection on, as Beam would run it.
+#[cfg(windows)]
+mod decklink_probe {
+    use super::decklink_sdk::*;
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::core::{BSTR, ComObject, HRESULT, Interface, implement};
+
+    pub fn run(nth: Option<usize>, seconds: u64) {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let it: IDeckLinkIterator = match CoCreateInstance(&CLSID_CDECKLINK_ITERATOR, None, CLSCTX_ALL) {
+                Ok(i) => i,
+                Err(e) => return eprintln!("no DeckLink API: {e}"),
+            };
+            let mut i = 0;
+            loop {
+                let mut raw: *mut c_void = std::ptr::null_mut();
+                if it.Next(&mut raw).is_err() || raw.is_null() {
+                    break;
+                }
+                let deck = IDeckLink::from_raw(raw);
+                describe(i, &deck);
+                if nth == Some(i) {
+                    capture(&deck, seconds);
+                }
+                i += 1;
+            }
+            println!("{i} DeckLink device(s)");
+        }
+    }
+
+    unsafe fn describe(i: usize, deck: &IDeckLink) {
+        unsafe {
+            let mut name = BSTR::new();
+            let _ = deck.GetDisplayName(&mut name);
+            println!("[{i}] {name}");
+            if let Ok(a) = deck.cast::<IDeckLinkProfileAttributes>() {
+                let int = |id| {
+                    let mut v = 0i64;
+                    a.GetInt(id, &mut v).ok().map(|()| v)
+                };
+                let mut handle = BSTR::new();
+                let _ = a.GetString(ATTR_DEVICE_HANDLE, &mut handle);
+                let mut detect = 0i32;
+                let _ = a.GetFlag(ATTR_SUPPORTS_INPUT_FORMAT_DETECTION, &mut detect);
+                println!("    sub-device {:?}, persistent id {:?}, topological id {:?}, format detection {}",
+                    int(ATTR_SUB_DEVICE_INDEX), int(ATTR_PERSISTENT_ID).map(|v| format!("{v:x}")),
+                    int(ATTR_TOPOLOGICAL_ID).map(|v| format!("{v:x}")), detect != 0);
+                println!("    handle {handle}");
+            }
+            if let Ok(s) = deck.cast::<IDeckLinkStatus>() {
+                let (mut locked, mut detected, mut current) = (0i32, 0i64, 0i64);
+                let l = s.GetFlag(STATUS_VIDEO_INPUT_SIGNAL_LOCKED, &mut locked);
+                let d = s.GetInt(STATUS_DETECTED_VIDEO_INPUT_MODE, &mut detected);
+                let c = s.GetInt(STATUS_CURRENT_VIDEO_INPUT_MODE, &mut current);
+                println!("    signal locked {} ({l:?}), detected mode '{}' ({d:?}), current mode '{}' ({c:?})",
+                    locked != 0, fourcc(detected as u32), fourcc(current as u32));
+            }
+        }
+    }
+
+    #[implement(IDeckLinkInputCallback)]
+    struct Callback {
+        input: Mutex<Option<IDeckLinkInput>>,
+        frames: AtomicU64,
+        no_signal: AtomicU64,
+        audio_frames: AtomicU64,
+        last: Mutex<String>,
+    }
+
+    impl IDeckLinkInputCallback_Impl for Callback_Impl {
+        unsafe fn VideoInputFormatChanged(&self, events: u32, mode: *mut c_void, flags: u32) -> HRESULT {
+            unsafe {
+                let Some(mode) = IDeckLinkDisplayMode::from_raw_borrowed(&mode) else { return HRESULT(0) };
+                let mut name = BSTR::new();
+                let _ = mode.GetName(&mut name);
+                let pixel = if flags & DETECTED_RGB444 != 0 { FORMAT_8BIT_BGRA } else { FORMAT_8BIT_YUV };
+                println!("    format changed (events {events:#x}, flags {flags:#x}): {name} {}x{} '{}', now '{}'",
+                    mode.GetWidth(), mode.GetHeight(), fourcc(mode.GetDisplayMode()), fourcc(pixel));
+                if let Some(input) = self.input.lock().unwrap().as_ref() {
+                    let _ = input.PauseStreams();
+                    let r = input.EnableVideoInput(mode.GetDisplayMode(), pixel, INPUT_ENABLE_FORMAT_DETECTION);
+                    let _ = input.FlushStreams();
+                    let _ = input.StartStreams();
+                    if r.is_err() {
+                        println!("    re-enable failed: {r:?}");
+                    }
+                }
+                HRESULT(0)
+            }
+        }
+
+        unsafe fn VideoInputFrameArrived(&self, frame: *mut c_void, audio: *mut c_void) -> HRESULT {
+            unsafe {
+                if let Some(f) = IDeckLinkVideoInputFrame::from_raw_borrowed(&frame) {
+                    self.frames.fetch_add(1, Ordering::Relaxed);
+                    if f.GetFlags() & FRAME_HAS_NO_INPUT_SOURCE != 0 {
+                        self.no_signal.fetch_add(1, Ordering::Relaxed);
+                    }
+                    *self.last.lock().unwrap() = format!("{}x{} '{}' {} bytes/row", f.GetWidth(), f.GetHeight(),
+                        fourcc(f.GetPixelFormat()), f.GetRowBytes());
+                }
+                if let Some(a) = IDeckLinkAudioInputPacket::from_raw_borrowed(&audio) {
+                    self.audio_frames.fetch_add(a.GetSampleFrameCount().max(0) as u64, Ordering::Relaxed);
+                }
+                HRESULT(0)
+            }
+        }
+    }
+
+    unsafe fn capture(deck: &IDeckLink, seconds: u64) {
+        unsafe {
+            let input: IDeckLinkInput = match deck.cast() {
+                Ok(i) => i,
+                Err(e) => return println!("    no input: {e}"),
+            };
+            let obj = ComObject::new(Callback {
+                input: Mutex::new(Some(input.clone())),
+                frames: AtomicU64::new(0),
+                no_signal: AtomicU64::new(0),
+                audio_frames: AtomicU64::new(0),
+                last: Mutex::new(String::new()),
+            });
+            let cb: IDeckLinkInputCallback = obj.to_interface();
+            let r = input.SetCallback(cb.as_raw());
+            let v = input.EnableVideoInput(MODE_HD1080P6000, FORMAT_8BIT_YUV, INPUT_ENABLE_FORMAT_DETECTION);
+            let a = input.EnableAudioInput(AUDIO_48KHZ, AUDIO_16BIT, 2);
+            let s = input.StartStreams();
+            println!("    capture: callback {r:?}, video {v:?}, audio {a:?}, start {s:?}");
+            for _ in 0..seconds {
+                std::thread::sleep(Duration::from_secs(1));
+                let c = &*obj;
+                println!("    {} frames ({} without signal), {} audio sample frames, last {}",
+                    c.frames.load(Ordering::Relaxed), c.no_signal.load(Ordering::Relaxed),
+                    c.audio_frames.load(Ordering::Relaxed), c.last.lock().unwrap());
+            }
+            let _ = input.StopStreams();
+            let _ = input.DisableAudioInput();
+            let _ = input.DisableVideoInput();
+            let _ = input.SetCallback(std::ptr::null_mut());
+            *obj.input.lock().unwrap() = None;
         }
     }
 }
