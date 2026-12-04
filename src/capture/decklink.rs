@@ -76,6 +76,7 @@ unsafe fn capture(n: u32, d: &Device, shared: &Arc<Shared>, stop: &AtomicBool, c
             shared: shared.clone(),
             ctx: ctx.clone(),
             pool: Mutex::new(crate::frame_pool::FramePool::new()),
+            current: Mutex::new(Some((MODE_HD1080P6000, FORMAT_8BIT_YUV))),
             seq: AtomicU64::new(0),
             frames: AtomicU64::new(0),
         });
@@ -129,6 +130,8 @@ struct Callback {
     shared: Arc<Shared>,
     ctx: egui::Context,
     pool: Mutex<crate::frame_pool::FramePool>,
+    /// The display mode and pixel format the input is enabled with.
+    current: Mutex<Option<(u32, u32)>>,
     seq: AtomicU64,
     frames: AtomicU64,
 }
@@ -139,6 +142,18 @@ impl IDeckLinkInputCallback_Impl for Callback_Impl {
             let Some(mode) = IDeckLinkDisplayMode::from_raw_borrowed(&mode) else { return HRESULT(0) };
             let rgb = flags & DETECTED_RGB444 != 0;
             let pixel = if rgb { FORMAT_8BIT_BGRA } else { FORMAT_8BIT_YUV };
+            // The card repeats the notice (colorspace "changed") after every
+            // re-enable: switching again on the same mode looped ~10 times a
+            // second and cut 30 fps to ~10 on the wall. Only a real change
+            // switches.
+            let wanted = (mode.GetDisplayMode(), pixel);
+            {
+                let mut current = self.current.lock().unwrap();
+                if *current == Some(wanted) {
+                    return HRESULT(0);
+                }
+                *current = Some(wanted);
+            }
             let (mut duration, mut scale) = (0i64, 0i64);
             let _ = mode.GetFrameRate(&mut duration, &mut scale);
             let fps = if duration > 0 { scale as f64 / duration as f64 } else { 0.0 };
