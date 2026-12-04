@@ -38,6 +38,11 @@ on:
         default: auto
         options: [auto, patch, minor, major]
 
+# Read-only token for every job; a job that needs more says so itself (#45,
+# ADR 0057). The repo's default is write, which this overrides.
+permissions:
+  contents: read
+
 # A new push to a pull request cancels its previous packaging run. Dispatched
 # runs (releases) each get their own group and are never cancelled.
 concurrency:
@@ -302,6 +307,7 @@ jobs:
     needs: [analyze, build-windows, build-mac]
     if: needs.analyze.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    # Creates the tag and the release: the only job that writes.
     permissions:
       contents: write
     steps:
