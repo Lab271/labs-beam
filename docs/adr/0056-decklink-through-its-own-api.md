@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Accepted (the wall check with a 3840x2160 source is pending) |
+| **Status** | Accepted (checked on the wall on 2026-12-04: a laptop at 3840x2160 30 Hz over SDI) |
 | **Date** | 2026-12-04 (#110) |
 | **Area** | Signal |
 | **Evidence** | `src/capture/decklink.rs`; `src/decklink_sdk.rs`; `examples/capture_rate.rs` `--formats`, `--dshow`, `--decklink`; `src/audio/pairing.rs` rule 4 |
 | **egui verdict** | Keep (egui-only decision) |
-| **egui status** | Done (wall check pending) |
+| **egui status** | Done |
 
 ## Context
 
@@ -61,8 +61,31 @@ methods up to the last one used, in IDL order (a COM vtable is positional).
 Blackmagic's SDK licence allows it, and Desktop Video keeps answering older
 interface ids.
 
+## On the wall (2026-12-04)
+
+A laptop at 3840x2160 30 Hz through an HDMI-to-SDI converter, on DeckLink
+input 1: Beam opened it through the API, paired `Line In (... (1) Audio)`,
+and about 5 s later logged `the source is 3840x2160 @ 30.00 ('4k30'), YUV`;
+the picture showed on the wall. Things learnt on the way:
+
+- **The card repeats its format notice** after every re-enable, with the
+  colorspace bit set. Re-enabling on each notice looped about ten times a
+  second and cut 30 fps to ~10; Beam switches only when the mode or pixel
+  format actually changes.
+- **Until detection, frames are black placeholders** in the starting mode,
+  and a thumbnail taken then showed a live input as black. Frames flagged
+  "no input source" are held back for up to 2 s, until the card reports a
+  mode; after that, black is a real no-signal.
+- **4K60 did not arrive** (4K30 did): the converter or cable carries 6G, not
+  12G. The card takes 12G.
+- **A stuck Input Viewer process** held inputs 3 and 4 in fixed modes
+  (4K DCI, NTSC) and could not be killed; only a reboot freed them. The
+  connector labelled 3 at the wall is the API's input 1.
+
 ## Consequences
 
+- **Pick the input the source is on.** Electron and OBS open a DeckLink input
+  in one fixed mode and show black for any other; Beam follows the source.
 - **SDI carries only standard formats.** A laptop at 3840x768 cannot reach
   the DeckLink at all: the HDMI-to-SDI converter passes 720p, 1080i/p and
   2160p and nothing else. For the wall's 5:1, the laptop sends 3840x2160 and

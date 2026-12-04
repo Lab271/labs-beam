@@ -421,6 +421,10 @@ pub fn electron_path() -> Option<PathBuf> {
 }
 
 pub fn parse(text: &str) -> Result<Settings, serde_json::Error> {
+    // A byte-order mark, as PowerShell's `Set-Content -Encoding UTF8` writes
+    // one: serde_json reads it as junk, and the file was set aside as corrupt
+    // and the wall started on defaults (2026-12-04).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut s: Settings = serde_json::from_str(text)?;
     s.sanitise();
     Ok(s)
@@ -1152,5 +1156,12 @@ mod tests {
         assert!(matches!(origin, Origin::Unreadable { .. }), "{origin:?}");
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "{ not json");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_corruption() {
+        let s = parse("\u{feff}{\"layoutMode\": \"single\"}").expect("parses");
+        assert_eq!(s.layout_mode, parse("{\"layoutMode\": \"single\"}").unwrap().layout_mode);
+        assert_ne!(s.layout_mode, Settings::default().layout_mode, "not the default");
     }
 }

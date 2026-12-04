@@ -25,7 +25,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
@@ -77,6 +77,8 @@ unsafe fn capture(n: u32, d: &Device, shared: &Arc<Shared>, stop: &AtomicBool, c
             ctx: ctx.clone(),
             pool: Mutex::new(crate::frame_pool::FramePool::new()),
             current: Mutex::new(Some((MODE_HD1080P6000, FORMAT_8BIT_YUV))),
+            started: Instant::now(),
+            detected: AtomicBool::new(false),
             seq: AtomicU64::new(0),
             frames: AtomicU64::new(0),
         });
@@ -132,6 +134,12 @@ struct Callback {
     pool: Mutex<crate::frame_pool::FramePool>,
     /// The display mode and pixel format the input is enabled with.
     current: Mutex<Option<(u32, u32)>>,
+    /// When the stream started, and whether the card has reported the
+    /// source's mode since: until then its frames are black placeholders in
+    /// the starting mode, and a still taken from one showed an input with a
+    /// source as black (2026-12-04).
+    started: Instant,
+    detected: AtomicBool,
     seq: AtomicU64,
     frames: AtomicU64,
 }
@@ -146,6 +154,7 @@ impl IDeckLinkInputCallback_Impl for Callback_Impl {
             // re-enable: switching again on the same mode looped ~10 times a
             // second and cut 30 fps to ~10 on the wall. Only a real change
             // switches.
+            self.detected.store(true, Ordering::Relaxed);
             let wanted = (mode.GetDisplayMode(), pixel);
             {
                 let mut current = self.current.lock().unwrap();
@@ -178,6 +187,9 @@ impl IDeckLinkInputCallback_Impl for Callback_Impl {
         unsafe {
             let Some(f) = IDeckLinkVideoInputFrame::from_raw_borrowed(&frame) else { return HRESULT(0) };
             self.frames.fetch_add(1, Ordering::Relaxed);
+            if held_back(f.GetFlags(), self.detected.load(Ordering::Relaxed), self.started.elapsed()) {
+                return HRESULT(0);
+            }
             let (w, h, stride) = (f.GetWidth().max(0) as usize, f.GetHeight().max(0) as usize, f.GetRowBytes().max(0) as usize);
             let mut bytes: *mut c_void = std::ptr::null_mut();
             if w == 0 || h == 0 || f.GetBytes(&mut bytes).is_err() || bytes.is_null() {
@@ -202,5 +214,31 @@ impl IDeckLinkInputCallback_Impl for Callback_Impl {
             }
             HRESULT(0)
         }
+    }
+}
+
+/// How long a new stream may wait for the card to detect the source before
+/// its black frames are shown: a source takes ~1-5 s to be detected (5 s at
+/// 2160p30 on the wall), and with none at all the black frames are what
+/// health needs to see.
+const DETECTION_GRACE: Duration = Duration::from_secs(2);
+
+/// Whether a frame is held back rather than published: a frame without a
+/// source, before the card has reported one, within the grace period.
+fn held_back(flags: u32, detected: bool, since_start: Duration) -> bool {
+    flags & FRAME_HAS_NO_INPUT_SOURCE != 0 && !detected && since_start < DETECTION_GRACE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_frames_wait_for_detection_but_not_forever() {
+        let none = FRAME_HAS_NO_INPUT_SOURCE;
+        assert!(held_back(none, false, Duration::from_millis(500)));
+        assert!(!held_back(none, true, Duration::from_millis(500)), "detected: a real no-signal");
+        assert!(!held_back(none, false, Duration::from_secs(3)), "no source at all: show black");
+        assert!(!held_back(0, false, Duration::ZERO), "a picture is never held");
     }
 }
