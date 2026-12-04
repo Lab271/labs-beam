@@ -105,10 +105,7 @@ fn decklink(instance: Option<u32>) -> Core {
 /// in `decklinkcaptureN`. Its label (`Blackmagic WDM Capture (2)`) is
 /// numbered by Windows in enumeration order, not by input.
 fn decklink_video(id: &str) -> Option<Core> {
-    let id = id.to_ascii_lowercase();
-    let i = id.rfind("decklinkcapture")?;
-    let digits: String = id[i + "decklinkcapture".len()..].chars().take_while(char::is_ascii_digit).collect();
-    Some(decklink(Some(digits.parse().ok()?)))
+    crate::capture::decklink_input(id).map(|n| decklink(Some(n)))
 }
 
 /// `endpoint (adapter)` -> `(endpoint, adapter)`; the last balanced

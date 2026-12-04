@@ -18,6 +18,8 @@ mod consent_store;
 mod crop;
 mod developer;
 mod dvd;
+#[cfg(windows)]
+mod decklink_sdk;
 mod flags;
 mod frame_pool;
 mod gl_saver;
