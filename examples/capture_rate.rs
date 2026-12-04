@@ -6,7 +6,13 @@
 //! capture_rate --list
 //! capture_rate --match "Game Capture" --seconds 20          # every match, one process
 //! capture_rate --match "Game Capture" --nth 0 --seconds 20  # only the first match
+//! capture_rate --formats --match Blackmagic                 # every native format (Windows)
 //! ```
+//!
+//! `--formats` skips nokhwa: it lists every media type each matching
+//! device's Media Foundation source offers, subtype included (nokhwa drops
+//! the ones it cannot decode), and tries to set each and read one frame. For
+//! the DeckLink inputs Beam cannot open (#110).
 //!
 //! Opens each chosen device the way the app does (highest resolution, the
 //! patched nokhwa format choice), on its own thread, and reads frames as
@@ -36,6 +42,14 @@ fn main() {
         let _ = tx.send(granted);
     });
     let _ = rx.recv_timeout(Duration::from_secs(30));
+
+    if args.iter().any(|a| a == "--formats") {
+        #[cfg(windows)]
+        formats::run(&pattern);
+        #[cfg(not(windows))]
+        eprintln!("--formats is Windows only");
+        return;
+    }
 
     let all = nokhwa::query(ApiBackend::Auto).unwrap_or_default();
     if args.iter().any(|a| a == "--list") {
@@ -92,5 +106,145 @@ fn main() {
     }).collect();
     for t in threads {
         println!("{}", t.join().unwrap_or_else(|_| "thread panicked".into()));
+    }
+}
+
+#[cfg(windows)]
+mod formats {
+    use std::time::{Duration, Instant};
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+    use windows::core::{GUID, PWSTR};
+
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+    pub fn run(pattern: &str) {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            if let Err(e) = MFStartup(MF_API_VERSION, MFSTARTUP_NOSOCKET) {
+                eprintln!("MFStartup: {e}");
+                return;
+            }
+            for a in devices() {
+                let name = string(&a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
+                if !name.to_lowercase().contains(pattern) {
+                    continue;
+                }
+                println!("== {name}");
+                println!("   {}", string(&a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK));
+                device(&a);
+            }
+        }
+    }
+
+    unsafe fn devices() -> Vec<IMFActivate> {
+        unsafe {
+            let mut attr: Option<IMFAttributes> = None;
+            if MFCreateAttributes(&mut attr, 1).is_err() {
+                return vec![];
+            }
+            let Some(attr) = attr else { return vec![] };
+            let _ = attr.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+            let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+            let mut count = 0u32;
+            if MFEnumDeviceSources(&attr, &mut list, &mut count).is_err() || list.is_null() {
+                return vec![];
+            }
+            let out = std::slice::from_raw_parts(list, count as usize).iter().flatten().cloned().collect();
+            CoTaskMemFree(Some(list as *const _));
+            out
+        }
+    }
+
+    unsafe fn string(a: &IMFActivate, key: &GUID) -> String {
+        unsafe {
+            let mut p = PWSTR::null();
+            let mut len = 0u32;
+            if a.GetAllocatedString(key, &mut p, &mut len).is_err() || p.is_null() {
+                return String::new();
+            }
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s
+        }
+    }
+
+    fn fourcc(g: GUID) -> String {
+        let b = g.data1.to_le_bytes();
+        if g.data2 == 0 && g.data3 == 0x0010 && b.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
+            String::from_utf8_lossy(&b).into_owned()
+        } else {
+            format!("{g:?}")
+        }
+    }
+
+    fn ratio(packed: u64) -> String {
+        let (n, d) = ((packed >> 32) as u32, packed as u32);
+        if d == 0 { "-".into() } else { format!("{:.2}", f64::from(n) / f64::from(d)) }
+    }
+
+    unsafe fn describe(mt: &IMFMediaType) -> String {
+        unsafe {
+            let sub = mt.GetGUID(&MF_MT_SUBTYPE).map(fourcc).unwrap_or_else(|e| format!("? {e}"));
+            let size = mt.GetUINT64(&MF_MT_FRAME_SIZE).map(|v| format!("{}x{}", v >> 32, v as u32)).unwrap_or_else(|_| "?x?".into());
+            let fps = mt.GetUINT64(&MF_MT_FRAME_RATE).map(ratio).unwrap_or_else(|_| "?".into());
+            let max = mt.GetUINT64(&MF_MT_FRAME_RATE_RANGE_MAX).map(ratio).unwrap_or_else(|_| "-".into());
+            let il = mt.GetUINT32(&MF_MT_INTERLACE_MODE).map(|v| v.to_string()).unwrap_or_else(|_| "-".into());
+            let stride = mt.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|v| (v as i32).to_string()).unwrap_or_else(|_| "-".into());
+            format!("{sub} {size} @ {fps} (max {max}) interlace {il} stride {stride}")
+        }
+    }
+
+    unsafe fn device(a: &IMFActivate) {
+        unsafe {
+            let source: IMFMediaSource = match a.ActivateObject() {
+                Ok(s) => s,
+                Err(e) => return println!("   activate failed: {e}"),
+            };
+            let reader = match MFCreateSourceReaderFromMediaSource(&source, None) {
+                Ok(r) => r,
+                Err(e) => return println!("   source reader failed: {e}"),
+            };
+            match reader.GetCurrentMediaType(VIDEO) {
+                Ok(mt) => println!("   current: {}", describe(&mt)),
+                Err(e) => println!("   current: none ({e})"),
+            }
+            let mut types = vec![];
+            let mut i = 0;
+            while let Ok(mt) = reader.GetNativeMediaType(VIDEO, i) {
+                println!("   [{i}] {}", describe(&mt));
+                types.push(mt);
+                i += 1;
+            }
+            if types.is_empty() {
+                println!("   no native media types");
+            }
+            for (i, mt) in types.iter().enumerate() {
+                let r = reader.SetCurrentMediaType(VIDEO, None, mt);
+                let read = r.as_ref().map_err(|e| e.to_string()).and_then(|()| one_frame(&reader));
+                println!("   try [{i}]: {}", match read { Ok(s) => s, Err(e) => format!("FAILED {e}") });
+            }
+            let _ = source.Shutdown();
+        }
+    }
+
+    unsafe fn one_frame(reader: &IMFSourceReader) -> Result<String, String> {
+        unsafe {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(3) {
+                let (mut flags, mut ts) = (0u32, 0i64);
+                let mut sample: Option<IMFSample> = None;
+                reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample)).map_err(|e| e.to_string())?;
+                if let Some(s) = sample {
+                    let len = s.GetTotalLength().unwrap_or(0);
+                    let cur = reader.GetCurrentMediaType(VIDEO).map(|m| describe(&m)).unwrap_or_default();
+                    return Ok(format!("frame of {len} bytes after {} ms; now {cur}", start.elapsed().as_millis()));
+                }
+                if flags != 0 {
+                    return Err(format!("no sample, stream flags {flags:#x}"));
+                }
+            }
+            Err("no frame in 3 s".into())
+        }
     }
 }

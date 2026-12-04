@@ -37,7 +37,7 @@ velopack = { version = "1", features = ["public-utils"] }
 # The OS master volume behind the Output slider (os_volume.rs). Both are
 # already in the tree through cpal; these add only the APIs Beam calls.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio_Endpoints", "Win32_Media_DirectShow", "Win32_Media_KernelStreaming", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio_Endpoints", "Win32_Media_DirectShow", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Variant"] }
 
 # macOS: the OS master volume (os_volume/core_audio.rs) and asking for
 # microphone access up front (permissions.rs, ADR 0051). All already in the
