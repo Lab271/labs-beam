@@ -24,7 +24,7 @@ use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 
 use crate::filelog::{log_info, log_warn};
 
@@ -61,7 +61,7 @@ pub struct Last {
     pub direction: Direction,
     pub status: Option<u16>,
     pub error: Option<String>,
-    pub at: DateTime<Local>,
+    pub at: ZonedDateTime,
 }
 
 /// The URL a press goes to. A bare name gets `.local`, decided on the host
@@ -297,7 +297,7 @@ impl Sender {
                     (Ok(_), _) => None,
                     (Err(e), _) => {
                         log_warn!("[RemoteKey] {} failed: {e}", p.url);
-                        let last = Last { ok: false, direction: p.direction, status: None, error: Some(e), at: Local::now() };
+                        let last = Last { ok: false, direction: p.direction, status: None, error: Some(e), at: ZonedDateTime::now() };
                         if done.send(last).is_err() {
                             break;
                         }
@@ -316,9 +316,9 @@ impl Sender {
                 let last = match result {
                     Ok(r) => {
                         let status = r.status().as_u16();
-                        Last { ok: r.status().is_success(), direction: p.direction, status: Some(status), error: None, at: Local::now() }
+                        Last { ok: r.status().is_success(), direction: p.direction, status: Some(status), error: None, at: ZonedDateTime::now() }
                     }
-                    Err(e) => Last { ok: false, direction: p.direction, status: None, error: Some(e.to_string()), at: Local::now() },
+                    Err(e) => Last { ok: false, direction: p.direction, status: None, error: Some(e.to_string()), at: ZonedDateTime::now() },
                 };
                 match (&last.status, &last.error) {
                     (Some(s), _) if last.ok => log_info!("[RemoteKey] {shown} -> HTTP {s}"),

@@ -932,7 +932,7 @@ fn last_send(ui: &mut egui::Ui, st: &crate::artnet::client::Status, s: f32) {
             _ => st.active_saver.clone().map_or_else(String::new, |n| format!("for {n} ({})", st.active_mode)),
         };
         let verb = if *ok { "Sent" } else { "Failed" };
-        ui.label(egui::RichText::new(format!("{verb} {what} to {path} at {}", at.format("%H:%M:%S"))).small().weak());
+        ui.label(egui::RichText::new(format!("{verb} {what} to {path} at {}", at.strftime("%H:%M:%S"))).small().weak());
     });
 }
 
