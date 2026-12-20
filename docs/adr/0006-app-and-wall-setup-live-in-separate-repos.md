@@ -56,5 +56,5 @@ that switches the wall, in labs-videowall-config.
 ## Decided 2026-10-13
 
 D4: Velopack **per user**, `%LocalAppData%\Beam`, launched as `current\beam.exe` (labs-videowall-config#7), installed by
-`setup.exe` as `sbpla`; updates need no admin. `startup.ps1` in
+`setup.exe` as the wall's user; updates need no admin. `startup.ps1` in
 `LAB271/labs-videowall-config` launches it from there.
