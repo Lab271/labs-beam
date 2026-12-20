@@ -47,7 +47,7 @@ only; Velopack updates work unsigned. Revisit if the app goes beyond the wall.
 
 ## What an update is checked against (2026-10, #45)
 
-Read from the `velopack` crate 1.2.161 (`release.yml:44` pins `VPK_VERSION`
+Read from the `velopack` crate 1.2.161 (`release.yml:51` pins `VPK_VERSION`
 to the same version) in `~/.cargo/registry/src`, and from the native apply
 step in `velopack/velopack` at tag `1.2.161`. This is a read of the files
 named here and a code search, not an audit of every code path.
@@ -121,7 +121,8 @@ signature against a pinned identity **before** `Squirrel.exe` is extracted.
 The cheapest mitigation that needs no certificate is a signature over
 `releases.<channel>.json` with a key pinned in the app, checked in `Releases`
 (`src/update.rs`) before the hashes in the feed are trusted. **Not decided**;
-that is the owner's call.
+that is the owner's call. The threat model, the decision and the cheaper
+release-side hardening are in [0057](0057-update-trust.md).
 
 Locally, whoever can write `%LocalAppData%\Beam\packages` can stage a package
 that `apply` picks up (`apply.rs:35`). That is the same user as the app, so it
