@@ -208,7 +208,7 @@ impl Beam {
         let mut close = false;
         let s = self.ui_scale;
 
-        let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width((MODAL_WIDTH * s).min(wall.width() - 64.0 * s));
             ui.horizontal(|ui| {
                 ui.heading("Settings");
@@ -987,7 +987,7 @@ mod tests {
         for _ in 0..3 {
             let output = ctx.run_ui(input(), |root| {
                 let ctx = root.ctx().clone();
-                egui::Area::new(egui::Id::new("test-modal")).fixed_pos(pos2(0.0, 0.0)).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("test-modal")).fixed_pos(pos2(0.0, 0.0)).show(&ctx, |ui| {
                     ui.set_width(MODAL_WIDTH * s);
                     let body = vec2(ui.available_width(), 440.0 * s);
                     ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {

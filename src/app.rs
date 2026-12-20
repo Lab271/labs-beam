@@ -1717,7 +1717,7 @@ impl Beam {
             self.toast = None;
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("toast")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
         let s = self.ui_scale;
         badge(&painter, rect.center_bottom() - vec2(0.0, 80.0 * s), Align2::CENTER_BOTTOM, BADGE_BG, text, s);
     }
@@ -1741,7 +1741,7 @@ impl Beam {
         let s = self.ui_scale;
         let ppp = ctx.pixels_per_point();
 
-        let resp = egui::Area::new(egui::Id::new("wall-pickers"))
+        let resp = egui::Area::new(egui::Id::unique("wall-pickers"))
             .fixed_pos(rect.left_top())
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -1836,7 +1836,7 @@ impl Beam {
 
     fn legend(&mut self, ctx: &egui::Context, rect: Rect) {
         let s = self.ui_scale;
-        let resp = egui::Area::new(egui::Id::new("legend"))
+        let resp = egui::Area::new(egui::Id::unique("legend"))
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -8.0 * s))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -2185,7 +2185,7 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &m
         let mut pct = (*volume * 100.0).round();
         ui.spacing_mut().slider_width = 140.0 * s;
         let slider = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).fixed_decimals(0).suffix("%"));
-        slider.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, a11y));
+        slider.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, a11y));
         if slider.changed() {
             *volume = pct / 100.0;
         }

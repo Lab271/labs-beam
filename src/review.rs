@@ -23,6 +23,7 @@
 //! the log), so a before and after screenshot show the same scene.
 
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -31,7 +32,9 @@ use crate::filelog::{log_error, log_info};
 pub struct Review {
     path: PathBuf,
     due: Instant,
-    requested: bool,
+    /// The screenshot, once requested: egui hands it to a callback, which
+    /// sends it here.
+    shot: Option<mpsc::Receiver<Arc<egui::ColorImage>>>,
     pub open: Option<String>,
     /// When to capture a reference of the left half; taken once.
     pub capture_reference_at: Option<Instant>,
@@ -53,7 +56,7 @@ impl Review {
         Some(Self {
             path,
             due: Instant::now() + Duration::from_millis(after),
-            requested: false,
+            shot: None,
             open: std::env::var("BEAM_OPEN").ok(),
             capture_reference_at: std::env::var("BEAM_CAPTURE_REFERENCE").ok()
                 .and_then(|v| v.parse().ok())
@@ -64,17 +67,12 @@ impl Review {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
-        if !self.requested && Instant::now() >= self.due {
-            self.requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        if self.shot.is_none() && Instant::now() >= self.due {
+            let (tx, rx) = mpsc::channel();
+            ctx.request_screenshot(move |image| { let _ = tx.send(image); });
+            self.shot = Some(rx);
         }
-        let shot = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
-        if let Some(img) = shot {
+        if let Some(img) = self.shot.as_ref().and_then(|rx| rx.try_recv().ok()) {
             let [w, h] = img.size;
             let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
             match image::save_buffer(&self.path, &bytes, w as u32, h as u32, image::ExtendedColorType::Rgba8) {
