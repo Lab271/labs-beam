@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 use serde_json::{Map, Value, json};
 
 use super::colour::{Dominant, GRID, Rgb, dominant_colour, luminance_focus, round4, round_u8};
@@ -72,7 +72,7 @@ pub struct Status {
     pub has_prior_state: bool,
     pub next_eligible_at: u64,
     /// The last request: when, where, and whether it landed.
-    pub last_request: Option<(DateTime<Local>, String, bool)>,
+    pub last_request: Option<(ZonedDateTime, String, bool)>,
 }
 
 #[cfg(test)]
@@ -97,7 +97,7 @@ pub struct Client<T: Transport> {
     last_colour: Option<Dominant>,
     last_spot: Option<Map<String, Value>>,
     last_spatial: Option<(usize, usize)>,
-    last_request: Option<(DateTime<Local>, String, bool)>,
+    last_request: Option<(ZonedDateTime, String, bool)>,
     /// The room before we took it over.
     prior_state: Option<Snapshot>,
     active_saver: Option<String>,
@@ -178,7 +178,7 @@ impl<T: Transport> Client<T> {
     /// is not worth a broken wall.
     fn post(&mut self, url: &str, body: &Value) -> bool {
         let res = self.transport.post(url, body);
-        self.last_request = Some((Local::now(), url.to_owned(), res.is_ok()));
+        self.last_request = Some((ZonedDateTime::now(), url.to_owned(), res.is_ok()));
         match res {
             Ok(()) => {
                 self.failures = 0;

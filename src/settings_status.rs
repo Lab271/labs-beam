@@ -94,7 +94,7 @@ pub fn remote_keyboard_status(enabled: bool, host: &str, api_key: &str, last: Op
         return ("On", Tone::Warn, "Set a hostname and an API key to send presses.".into());
     }
     let Some(last) = last else { return ("On", Tone::Ok, "Ready. Nothing sent yet.".into()) };
-    let when = last.at.format("%H:%M:%S");
+    let when = last.at.strftime("%H:%M:%S");
     let dir = last.direction.as_str();
     match (last.ok, last.status) {
         (true, Some(s)) => ("On", Tone::Ok, format!("Sent {dir} at {when} (HTTP {s}).")),
@@ -227,15 +227,14 @@ mod tests {
         assert_eq!(references_text(4), "4 references");
     }
     use crate::remote_key::Direction;
-    use chrono::TimeZone;
 
     #[test]
     fn remote_keyboard_off_needs_setup_and_reports_the_last_press() {
         assert_eq!(remote_keyboard_status(false, "kbd", "k", None), ("Off", Tone::Off, String::new()));
         assert_eq!(remote_keyboard_status(true, " ", "k", None).1, Tone::Warn);
         assert_eq!(remote_keyboard_status(true, "kbd", "", None).1, Tone::Warn);
-        let at = chrono::Local.with_ymd_and_hms(2026, 10, 13, 14, 2, 3).unwrap();
-        let last = |ok, status, error: Option<&str>| Last { ok, direction: Direction::Left, status, error: error.map(Into::into), at };
+        let at = jiff::civil::date(2026, 10, 13).at(14, 2, 3, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap();
+        let last = |ok, status, error: Option<&str>| Last { ok, direction: Direction::Left, status, error: error.map(Into::into), at: at.clone() };
         assert_eq!(remote_keyboard_status(true, "kbd", "k", Some(&last(true, Some(200), None))),
             ("On", Tone::Ok, "Sent left at 14:02:03 (HTTP 200).".into()));
         assert_eq!(remote_keyboard_status(true, "kbd", "k", Some(&last(false, Some(401), None))).2,

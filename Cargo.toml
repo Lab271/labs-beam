@@ -16,7 +16,6 @@ path = "src/main.rs"
 base64 = "0.23"
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 bytes = "1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # Audio capture and playback: WASAPI on Windows, CoreAudio on macOS (audio.rs).
 cpal = "0.18"
 dirs = "7"
@@ -24,6 +23,8 @@ dirs = "7"
 # GLSL, and glow runs it unchanged apart from the #version line.
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Local dates and times: log file names and lines (filelog.rs), status timestamps.
+jiff = "1"
 keepawake = "0.6"
 nokhwa = { version = "0.10", features = ["input-native", "output-threaded"], optional = true }
 # Lock-free single-producer rings between the capture and output callbacks.
