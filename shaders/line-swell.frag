@@ -1,4 +1,6 @@
 // Beam's own shader (#37); not ported from Electron.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 //
 // Line Swell: a ruled field of horizontal lines carried up and down by two
 // slow travelling waves. The lines thicken on the crests (the swell) and every

@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn relay_urls_are_http_or_https_with_a_host() {
         assert!(is_relay_url("http://relay.lan:8080"));
-        assert!(is_relay_url("https://spacelights.lab271.io"));
+        assert!(is_relay_url("https://relay.example.com"));
         assert!(is_relay_url("HTTP://127.0.0.1:8765/"));
         assert!(!is_relay_url("file:///etc/passwd"));
         assert!(!is_relay_url("not a url"));

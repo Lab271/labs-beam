@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Accepted -- dismissal is Open |
+| **Status** | Accepted |
 | **Date** | 2026-08-06 (PR #132, rotation); 2026-08-09 (#158, stepping keys); 2026-01-24 (#25, shake to dismiss) |
 | **Area** | Screensavers |
 | **Evidence** | `renderer.js:144, 149` (`dvdScreensaverDelay`, `screensaverRotateDelay`), `:1765-1766` (crossfade), `:1945-1970`; `registry.js:89-92, 158-177`; USER_GUIDE |
-| **egui verdict** | Keep; Decide on dismissal |
+| **egui verdict** | Keep |
 | **egui status** | Partial |
 
 ## Context
@@ -44,3 +44,15 @@ the crossfade and shake (`is_available` is ported, see [0021](0021-screensaver-r
 dismisses) or the code is (shake only, so a nudged mouse or a passing touch
 does not drop the wall back to the board). Then fix whichever is wrong in
 Electron too.
+
+## Decided 2026-12-02
+
+D2: **the code is right, the guide is not.** A saver ends when a signal
+returns, on `V`, or on a mouse shake -- not on any movement, key or touch, so
+a nudged mouse or a passer-by does not drop the wall back to the board.
+
+Built: `shake.rs` is Electron's `detectShake` (4 reversals of more than
+10 px within 500 ms), fed the pointer from `ui()`. `V` and a shake both go
+through `App::dismiss_saver`, which also restarts the 5-minute wait while the
+wall stays dark. Before this, `V` on a saver that had started by itself
+brought it back on the next `update_saver` tick.

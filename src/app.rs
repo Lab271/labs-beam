@@ -27,6 +27,7 @@ use crate::reference;
 use crate::remote_key;
 use crate::review::Review;
 use crate::transition::{self, Dip};
+use crate::view::{Choice, View};
 use crate::screensaver::{self, Rng, Screensaver};
 use crate::settings::{Layout, Settings, Store};
 use crate::shortcuts::{self, Action};
@@ -42,6 +43,15 @@ const EDGE_PX: f32 = 6.0;
 /// Times the overlay scale (ADR 0054); `EDGE_PX` stays a wall constant.
 const CLOSE_MARGIN: f32 = 48.0;
 const TOAST_FOR: Duration = Duration::from_secs(2);
+/// How long the laptop resolution tip stays up (ADR 0016).
+const ASPECT_HINT_FOR: Duration = Duration::from_secs(15);
+const ASPECT_HINT_TEXT: &str = "Tip: set your laptop's display to 3840 \u{d7} 768 to fill the whole wall";
+
+/// A crop of this shape gets the tip: narrower than 16:9.
+fn aspect_hint_due(ratio: f64) -> bool {
+    ratio < 16.0 / 9.0 - 1e-6
+}
+
 /// The cursor hides this long after the pointer last moved (ADR 0038).
 const CURSOR_IDLE: Duration = Duration::from_secs(3);
 /// The green LIVE badge after unfreezing.
@@ -266,6 +276,13 @@ pub struct Beam {
     next_device_poll: Instant,
     /// Device id shown on [left, right].
     sides: [Option<String>; 2],
+    /// The view each half shows its input in, when that input has fixed
+    /// views (`view.rs`): 5:1 or 16:10. Kept in step by `sync_views`.
+    views: [Option<View>; 2],
+    /// The capture card's own word on each input's source resolution (#40),
+    /// from `card_source`'s thread; and what `logic` last read from it.
+    card: Arc<Mutex<crate::card_source::Shared>>,
+    card_res: HashMap<String, crate::card_source::Resolution>,
     slots: HashMap<String, Slot>,
     /// Last frame seen per device, for the picker tiles. A snapshot, not a
     /// live preview, so opening the dropdown opens no extra streams.
@@ -324,6 +341,12 @@ pub struct Beam {
     saver: Option<Screensaver>,
     saver_on_demand: bool,
     saver_started: Instant,
+    /// Shaking the mouse dismisses the saver (ADR 0023).
+    shake: crate::shake::Shake,
+    /// The laptop resolution tip (ADR 0016): what it was last shown for --
+    /// the input and its crop's shape -- and until when it shows.
+    aspect_hint: Option<(String, String)>,
+    aspect_hint_until: Option<Instant>,
     last_saver: Option<usize>,
     /// The Weather saver's poller, for the app's lifetime (ADR 0027), and
     /// the settings it reads at each poll.
@@ -418,6 +441,7 @@ impl Beam {
             log_info!("[TestFlags] Weather pinned to canned state {i}: {}", state.label);
             weather_source::inject(Some(state.reading.clone()));
         }
+        let views = [settings.beam_left_view.as_deref(), settings.beam_right_view.as_deref()].map(|k| k.and_then(View::from_key));
         let mut app = Self {
             window_check: crate::window_mode::WindowCheck::new(fullscreen),
             settings,
@@ -428,6 +452,9 @@ impl Beam {
             device_rx: None,
             next_device_poll: Instant::now() + DEVICE_POLL,
             sides: [None, None],
+            views,
+            card: crate::card_source::start(),
+            card_res: HashMap::new(),
             slots: HashMap::new(),
             stills: HashMap::new(),
             sweep: crate::thumbs::Sweep::new(),
@@ -461,6 +488,9 @@ impl Beam {
             saver: None,
             saver_on_demand: false,
             saver_started: Instant::now(),
+            shake: crate::shake::Shake::default(),
+            aspect_hint: None,
+            aspect_hint_until: None,
             last_saver: None,
             _weather: weather,
             weather_config,
@@ -607,9 +637,23 @@ impl Beam {
         self.settings.name_of(&device.id).unwrap_or(&device.label).to_owned()
     }
 
-    /// What the pickers offer and what 1-4 count through.
-    fn enabled_devices(&self) -> Vec<Device> {
-        self.devices.iter().filter(|d| self.settings.is_enabled(&d.id)).cloned().collect()
+    /// What the pickers offer and what 1-4 count through: an input with
+    /// fixed views twice, 5:1 and 16:10 (`view.rs`).
+    fn choices(&self) -> Vec<Choice> {
+        crate::view::choices(&self.devices, &self.settings)
+    }
+
+    /// A half's input name, with its view: "Presenter 5:1".
+    fn side_label(&self, i: usize) -> String {
+        crate::view::label(&self.label_of(self.sides[i].as_ref()), self.views[i])
+    }
+
+    /// Every half on an input with fixed views has one, and no other half
+    /// does: after a switch in Settings, a hot-plug or at startup.
+    fn sync_views(&mut self) {
+        for i in 0..2 {
+            self.views[i] = crate::view::normalise(&self.settings, self.sides[i].as_deref(), self.views[i]);
+        }
     }
 
     // -------------------------------------------------------------- selection
@@ -621,32 +665,35 @@ impl Beam {
         }
     }
 
-    /// Every user-driven switch goes through here, so every one dips.
-    fn set_side(&mut self, i: usize, id: Option<String>) {
-        if self.sides[i] != id {
+    /// Every user-driven switch goes through here, so every one dips -- a
+    /// change of view on the same input too.
+    fn set_side(&mut self, i: usize, id: Option<String>, view: Option<View>) {
+        if self.sides[i] != id || self.views[i] != view {
             let from = self.sides[i].take();
             self.dips[i].switch(from);
             self.sides[i] = id;
+            self.views[i] = view;
         }
     }
 
-    fn select(&mut self, id: String, side: Side) {
+    fn select(&mut self, choice: Choice, side: Side) {
         let side = if self.settings.multi_view { side } else { Side::Both };
         if matches!(side, Side::Left | Side::Both) {
-            self.set_side(0, Some(id.clone()));
+            self.set_side(0, Some(choice.id.clone()), choice.view);
         }
         if matches!(side, Side::Right | Side::Both) {
-            self.set_side(1, Some(id.clone()));
+            self.set_side(1, Some(choice.id.clone()), choice.view);
         }
         if !self.dropdown_open {
-            self.toast = Some((self.label_of(Some(&id)), Instant::now()));
+            let label = crate::view::label(&self.label_of(Some(&choice.id)), choice.view);
+            self.toast = Some((label, Instant::now()));
         }
     }
 
     fn set_multi_view(&mut self, on: bool) {
         self.settings.multi_view = on;
         if !on {
-            self.set_side(1, self.sides[0].clone());
+            self.set_side(1, self.sides[0].clone(), self.views[0]);
         }
     }
 
@@ -1189,6 +1236,18 @@ impl Beam {
         screensaver::NAMES.iter().map(|n| self.settings.saver_enabled(n)).collect()
     }
 
+    /// Take the saver down by hand (`V` or a shake). A wall that is still
+    /// dark waits the full delay again before the next one: otherwise
+    /// `update_saver` would start another on its next tick.
+    fn dismiss_saver(&mut self, now: Instant) {
+        self.saver = None;
+        self.saver_on_demand = false;
+        self.shake.reset();
+        if self.wall_dark_since.is_some() {
+            self.wall_dark_since = Some(now);
+        }
+    }
+
     fn step_saver(&mut self, delta: isize) {
         let cur = self.saver.as_ref().map(|s| s.index);
         let Some(next) = screensaver::step(&self.savers_enabled(), cur, delta) else { return };
@@ -1352,8 +1411,8 @@ impl Beam {
     fn run(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::SelectInput(i) => {
-                if let Some(d) = self.enabled_devices().get(i) {
-                    self.select(d.id.clone(), Side::Both);
+                if let Some(c) = self.choices().get(i).cloned() {
+                    self.select(c, Side::Both);
                 }
             }
             Action::LayoutDual => self.settings.layout_mode = Some(Layout::Dual),
@@ -1361,8 +1420,7 @@ impl Beam {
             Action::Freeze => self.set_frozen(!self.frozen),
             Action::ScreensaverToggle => {
                 if self.saver.is_some() {
-                    self.saver = None;
-                    self.saver_on_demand = false;
+                    self.dismiss_saver(Instant::now());
                 } else {
                     self.saver_on_demand = true;
                     self.start_saver(None);
@@ -1431,7 +1489,7 @@ impl Beam {
                 let since = *self.board_since[i].get_or_insert(now);
                 let down = self.down_since[i].map(|t| now.saturating_duration_since(t));
                 let in_use = self.sides[i].as_ref().and_then(|id| self.slots.get(id).map(|s| in_use_shown(s, self.device_wanted(id)))).unwrap_or(false);
-                let rows = screensaver::board_rows(&self.label_of(self.sides[i].as_ref()), down, in_use);
+                let rows = screensaver::board_rows(&self.side_label(i), down, in_use);
                 let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
                 let caption = if in_use { screensaver::IN_USE_CAPTION } else { screensaver::PRESENTER_BOOTH };
                 screensaver::paint_split_flap(&clipped, half, &rows, Some(caption),
@@ -1440,7 +1498,7 @@ impl Beam {
                 self.board_since[i] = None;
                 // While a dip fades, the outgoing input; then the new one.
                 let id = dip.fading().map(str::to_owned).or_else(|| self.sides[i].clone());
-                self.paint_input(&clipped, half, id.as_deref(), opacity);
+                self.paint_input(&clipped, half, id.as_deref(), self.views[i], opacity);
             }
             let black = dip.black().max(1.0 - opacity);
             if black > 0.0 {
@@ -1452,6 +1510,8 @@ impl Beam {
             let r = logo_rect(divider, logo.size(), self.settings.logo_width);
             logo.paint(&painter, r, Color32::WHITE.gamma_multiply(shown), settled);
         }
+
+        self.paint_aspect_hint(&painter, rect, now);
 
         if self.frozen {
             badge(&painter, rect.right_top() + vec2(-16.0, 16.0), Align2::RIGHT_TOP, FROZEN_RED, "FROZEN", 1.0);
@@ -1465,14 +1525,97 @@ impl Beam {
         }
     }
 
+    /// Tell the card query which inputs are open, and take in what the cards
+    /// reported (#40). Only SC0710s are asked; a mock never is.
+    fn sync_card_source(&mut self) {
+        let Ok(mut shared) = self.card.lock() else { return };
+        shared.wanted = self.slots.keys().filter(|id| crate::card_source::is_sc0710(id)).cloned().collect();
+        let answers = shared.answers.clone();
+        drop(shared);
+        if answers == self.card_res {
+            return;
+        }
+        for id in self.card_res.keys().chain(answers.keys()).collect::<std::collections::BTreeSet<_>>() {
+            let (was, now) = (self.card_res.get(id), answers.get(id));
+            if was != now {
+                let label = self.devices.iter().find(|d| &d.id == id).map_or_else(|| short_id(id), |d| d.label.clone());
+                let show = |r: Option<&crate::card_source::Resolution>| r.map_or_else(|| "nothing".to_owned(), |(w, h)| format!("{w}x{h}"));
+                log_info!("[Crop] {label}: the card reports {} (was {})", show(now), show(was));
+            }
+        }
+        self.card_res = answers;
+    }
+
+    /// The source's shape as the card reports it, if this input crops at all.
+    fn card_ratio(&self, id: &str) -> Option<f64> {
+        if self.settings.crop_mode(id) == CropMode::Off {
+            return None;
+        }
+        self.card_res.get(id).map(|&(w, h)| f64::from(w) / f64::from(h))
+    }
+
+    /// The laptop resolution tip (ADR 0016), as Electron's `updateAspectHint`:
+    /// single view, a cropped picture narrower than 16:9 -- a laptop that
+    /// could send 3840x768 and fill the wall. Shown for `ASPECT_HINT_FOR`
+    /// from when the input or its crop changes; a 16:9 source (the Apple TV)
+    /// is never cropped narrower and never gets it.
+    fn paint_aspect_hint(&mut self, painter: &egui::Painter, rect: Rect, now: Instant) {
+        let key = self.aspect_hint_for();
+        if key.is_none() {
+            self.aspect_hint_until = None;
+        } else if key != self.aspect_hint {
+            self.aspect_hint_until = Some(now + ASPECT_HINT_FOR);
+            if let Some((id, shape)) = &key {
+                log_info!("[Crop] {}: {shape} picture in single view, showing the 3840x768 tip", short_id(id));
+            }
+        }
+        self.aspect_hint = key;
+        if self.aspect_hint_until.is_some_and(|t| now < t) {
+            let s = self.ui_scale;
+            let font = crate::ui_scale::font(28.0, s, painter.ctx().pixels_per_point());
+            let galley = painter.layout_no_wrap(ASPECT_HINT_TEXT.to_owned(), font, Color32::WHITE);
+            let at = rect.center_top() + vec2(0.0, rect.height() * 0.06);
+            let r = Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(vec2(28.0, 14.0) * s);
+            painter.rect_filled(r, 12.0 * s, Color32::from_black_alpha(204));
+            painter.galley(r.min + vec2(28.0, 14.0) * s, galley, Color32::WHITE);
+        }
+    }
+
+    /// The input and crop shape the tip is due for, if any.
+    fn aspect_hint_for(&self) -> Option<(String, String)> {
+        if !self.settings.aspect_hint || self.settings.layout() != Layout::Single || self.side_no_signal(0) {
+            return None;
+        }
+        let id = self.sides[0].as_ref()?;
+        // A fixed view is a shape someone chose; the tip is for a guess.
+        if self.views[0].is_some() || self.settings.crop_mode(id) == CropMode::Off {
+            return None;
+        }
+        if let Some(ratio) = self.card_ratio(id) {
+            let (w, h) = self.card_res[id];
+            return aspect_hint_due(ratio).then(|| (id.clone(), format!("{w}x{h}")));
+        }
+        let crop = self.slots.get(id)?.crop.current()?;
+        aspect_hint_due(crop.ratio).then(|| (id.clone(), crop.shape.clone()))
+    }
+
     /// One input, cropped of its black bars and fitted inside `half`.
-    fn paint_input(&self, painter: &egui::Painter, half: Rect, id: Option<&str>, opacity: f32) {
+    fn paint_input(&self, painter: &egui::Painter, half: Rect, id: Option<&str>, view: Option<View>, opacity: f32) {
         let Some(slot) = id.and_then(|id| self.slots.get(id)) else { return };
         let Some(tex) = slot.texture.as_ref() else { return };
         // The black-bar crop as texture coordinates (Electron:
-        // object-view-box), then object-fit: contain on what is left.
-        let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
-        let ([u0, v0], [u1, v1]) = crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv);
+        // object-view-box), then object-fit: contain on what is left. A
+        // fixed view (`view.rs`) is its own crop: nothing detected. Next,
+        // the source resolution the card reports (#40): exact, no guessing.
+        let [tw, th]: [f32; 2] = tex.size_vec2().into();
+        let ([u0, v0], [u1, v1]) = if let Some(view) = view {
+            view.uv(tw, th)
+        } else if let Some(ratio) = id.and_then(|id| self.card_ratio(id)) {
+            crate::view::fit_uv(ratio, tw, th)
+        } else {
+            let crop = slot.crop.current().filter(|_| id.is_some_and(|id| self.settings.crop_mode(id) != CropMode::Off));
+            crop.map_or(([0.0, 0.0], [1.0, 1.0]), crate::crop::Crop::uv)
+        };
         let size = tex.size_vec2() * vec2(u1 - u0, v1 - v0);
         let scale = (half.width() / size.x).min(half.height() / size.y);
         let px_scale = scale * painter.ctx().pixels_per_point();
@@ -1574,16 +1717,16 @@ impl Beam {
             self.toast = None;
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("toast")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
         let s = self.ui_scale;
         badge(&painter, rect.center_bottom() - vec2(0.0, 80.0 * s), Align2::CENTER_BOTTOM, BADGE_BG, text, s);
     }
 
     fn dropdown(&mut self, ctx: &egui::Context, rect: Rect) {
         let (pickers, chips) = picker_plan(self.settings.layout(), self.settings.multi_view);
-        let mut clicked: Option<(String, Side)> = None;
+        let mut clicked: Option<(Choice, Side)> = None;
         let mut open_settings = false;
-        let enabled = self.enabled_devices();
+        let enabled = self.choices();
         let mut layout = self.settings.layout();
         let mut multi = self.settings.multi_view;
         // Edited as locals: the picker columns below borrow self.
@@ -1598,7 +1741,7 @@ impl Beam {
         let s = self.ui_scale;
         let ppp = ctx.pixels_per_point();
 
-        let resp = egui::Area::new(egui::Id::new("wall-pickers"))
+        let resp = egui::Area::new(egui::Id::unique("wall-pickers"))
             .fixed_pos(rect.left_top())
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -1627,21 +1770,19 @@ impl Beam {
                     ui.add_space(8.0 * s);
                     ui.columns(pickers.len(), |cols| {
                         for (col, (title, side)) in cols.iter_mut().zip(&pickers) {
-                            let current = match side {
-                                Side::Right => self.sides[1].as_ref(),
-                                _ => self.sides[0].as_ref(),
-                            };
+                            let half = usize::from(*side == Side::Right);
+                            let current = Choice { id: self.sides[half].clone().unwrap_or_default(), view: self.views[half] };
                             col.label(egui::RichText::new(*title).small().weak());
-                            col.label(egui::RichText::new(self.label_of(current)).strong());
+                            col.label(egui::RichText::new(self.side_label(half)).strong());
                             let tile_sz = crate::ui_scale::tile_size(s, col.available_width(), enabled.len(), col.spacing().item_spacing.x, rect.height());
                             egui::ScrollArea::horizontal().id_salt(title).show(col, |ui| {
                                 ui.horizontal(|ui| {
-                                    for (idx, d) in enabled.iter().enumerate() {
-                                        let selected = current == Some(&d.id);
+                                    for (idx, c) in enabled.iter().enumerate() {
+                                        let selected = current == *c;
                                         let chip = chips.then(|| shortcuts::input_key_for(idx)).flatten();
-                                        let label = self.label_of(Some(&d.id));
-                                        if tile(ui, &label, self.stills.get(&d.id), selected, chip, tile_sz, s, ppp).clicked() {
-                                            clicked = Some((d.id.clone(), *side));
+                                        let label = crate::view::label(&self.label_of(Some(&c.id)), c.view);
+                                        if tile(ui, &label, self.stills.get(&c.id), selected, chip, tile_sz, s, ppp).clicked() {
+                                            clicked = Some((c.clone(), *side));
                                         }
                                     }
                                     if self.devices.is_empty() {
@@ -1688,14 +1829,14 @@ impl Beam {
         if multi != self.settings.multi_view {
             self.set_multi_view(multi);
         }
-        if let Some((id, side)) = clicked {
-            self.select(id, side);
+        if let Some((choice, side)) = clicked {
+            self.select(choice, side);
         }
     }
 
     fn legend(&mut self, ctx: &egui::Context, rect: Rect) {
         let s = self.ui_scale;
-        let resp = egui::Area::new(egui::Id::new("legend"))
+        let resp = egui::Area::new(egui::Id::unique("legend"))
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -8.0 * s))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -2044,7 +2185,7 @@ fn volume_row(ui: &mut egui::Ui, a11y: &str, label: &str, hint: &str, volume: &m
         let mut pct = (*volume * 100.0).round();
         ui.spacing_mut().slider_width = 140.0 * s;
         let slider = ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(1.0).fixed_decimals(0).suffix("%"));
-        slider.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Slider, true, a11y));
+        slider.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, a11y));
         if slider.changed() {
             *volume = pct / 100.0;
         }
@@ -2107,6 +2248,7 @@ impl eframe::App for Beam {
         self.sweep_thumbnails(ctx, now);
         self.sample_health();
         self.detect_references(ctx);
+        self.sync_card_source();
         // Read while the controls are open, so a change made outside Beam
         // shows; an OS mute leaves the unmute button its level.
         if let Some(level) = self.master.tick(Instant::now(), self.dropdown_open) {
@@ -2158,6 +2300,7 @@ impl eframe::App for Beam {
         self.update_frames(&ctx, frame);
         self.warm_savers(&ctx, frame, now);
 
+        self.sync_views();
         self.step_transitions(dt);
         self.paint_wall(ui, rect, now, dt);
 
@@ -2167,6 +2310,15 @@ impl eframe::App for Beam {
         if moved || tapped {
             self.last_activity = now;
             self.last_pointer_move = now;
+        }
+        match pointer.filter(|_| self.saver.is_some() && moved) {
+            Some(p) if self.shake.moved(p.x, now) => {
+                log_info!("[Screensaver] dismissed by a mouse shake");
+                self.dismiss_saver(now);
+            }
+            Some(_) => {}
+            None if self.saver.is_none() => self.shake.reset(),
+            None => {}
         }
         if let Some(p) = pointer.filter(|_| self.settings_pane.is_none()) {
             if p.y <= rect.top() + EDGE_PX {
@@ -2212,9 +2364,17 @@ impl eframe::App for Beam {
         // The halves' current inputs are part of settings (leftDeviceId /
         // rightDeviceId). Not overwritten with None before a side has an
         // input: that is how Electron once forgot the wall's input on restart.
+        self.sync_views();
         for (i, saved) in [&mut self.settings.left_device_id, &mut self.settings.right_device_id].into_iter().enumerate() {
             if self.sides[i].is_some() {
                 saved.clone_from(&self.sides[i]);
+            }
+        }
+        // Alongside, each half's view; only while it has one, so a file
+        // without fixed views gains no keys.
+        for (i, saved) in [&mut self.settings.beam_left_view, &mut self.settings.beam_right_view].into_iter().enumerate() {
+            if let Some(v) = self.views[i] {
+                *saved = Some(v.key().to_owned());
             }
         }
         if self.settings != before {
@@ -2288,6 +2448,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_pictures_narrower_than_16_9_get_the_laptop_tip() {
+        for (shape, ratio) in [("16:10", 1.6), ("MacBook", 1.542), ("4:3", 4.0 / 3.0)] {
+            assert!(aspect_hint_due(ratio), "{shape}");
+        }
+        for (shape, ratio) in [("16:9", 16.0 / 9.0), ("21:9", 64.0 / 27.0), ("5:1", 5.0)] {
+            assert!(!aspect_hint_due(ratio), "{shape}");
+        }
+    }
 
     fn devs(ids: &[&str]) -> Vec<Device> {
         ids.iter().map(|id| Device { id: (*id).into(), label: id.to_uppercase(), index: None, test_pattern: None, mock_fault: None, mock_shape: None }).collect()

@@ -12,7 +12,10 @@
 //! - `rgba_to_yuyv` and `rgba_row_to_yuyv`, so the `--test-pattern` source
 //!   can emit what the cards emit and exercise the same path;
 //! - `luma_thumbnail`, so the health check reads brightness straight from the
-//!   Y bytes, without converting the frame.
+//!   Y bytes, without converting the frame;
+//! - `uyvy_to_yuyv` and `bgra_to_rgba`, for the DeckLink inputs (#110), which
+//!   deliver `U Y0 V Y1` (or BGRA from an RGB source): swapped while the
+//!   frame is copied out of the card's buffer, which happens anyway.
 //!
 //! BT.709 because HD and UHD HDMI video is 709. nokhwa's CPU path used BT.601
 //! coefficients; the difference is a slight shift in greens and reds.
@@ -119,6 +122,32 @@ pub fn rgba_row_to_yuyv(rgba_row: &[u8], x0: usize, x1: usize, out_row: &mut [u8
 
 /// Whether `len` bytes hold a whole `w`x`h` YUY2 frame. YUY2 pairs pixels,
 /// so an odd width cannot be indexed safely at its last pixel.
+/// Rows of UYVY (`U Y0 V Y1`), `stride` bytes apart, appended to `out` as
+/// packed YUY2. Per 32-bit pair the bytes swap within each half: one shift
+/// and two masks, which the compiler vectorises.
+#[cfg_attr(not(windows), allow(dead_code))] // the DeckLink capture
+pub fn uyvy_to_yuyv(src: &[u8], stride: usize, w: usize, h: usize, out: &mut Vec<u8>) {
+    let row = w * 2;
+    for y in 0..h {
+        let Some(line) = src.get(y * stride..y * stride + row) else { return };
+        out.extend(line.as_chunks::<4>().0.iter().flat_map(|p| {
+            let x = u32::from_le_bytes(*p);
+            (((x & 0x00FF_00FF) << 8) | ((x >> 8) & 0x00FF_00FF)).to_le_bytes()
+        }));
+    }
+}
+
+/// Rows of BGRA, `stride` bytes apart, as opaque RGBA.
+#[cfg_attr(not(windows), allow(dead_code))] // the DeckLink capture
+pub fn bgra_to_rgba(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let Some(line) = src.get(y * stride..y * stride + w * 4) else { break };
+        out.extend(line.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]));
+    }
+    out
+}
+
 pub fn yuyv_fits(len: usize, w: usize, h: usize) -> bool {
     w >= 2 && w.is_multiple_of(2) && len >= w * h * 2
 }
@@ -238,5 +267,26 @@ mod tests {
         let white: Vec<u8> = (0..w * h / 2).flat_map(|_| [235, 128, 235, 128]).collect();
         assert_eq!(luma_thumbnail(&black, w, h, 8, 4)[0], 0);
         assert_eq!(luma_thumbnail(&white, w, h, 8, 4)[0], 255);
+    }
+
+    #[test]
+    fn uyvy_becomes_yuyv_and_padding_is_dropped() {
+        // Two rows of one pixel pair each, the first padded to 6 bytes.
+        let src = [10, 20, 30, 40, 0xEE, 0xEE, 11, 21, 31, 41];
+        let mut out = Vec::new();
+        uyvy_to_yuyv(&src, 6, 2, 2, &mut out);
+        assert_eq!(out, [20, 10, 40, 30, 21, 11, 41, 31]);
+    }
+
+    #[test]
+    fn a_short_uyvy_buffer_stops_rather_than_panics() {
+        let mut out = Vec::new();
+        uyvy_to_yuyv(&[1, 2, 3, 4], 4, 2, 2, &mut out);
+        assert_eq!(out.len(), 4);
+    }
+
+    #[test]
+    fn bgra_swaps_red_and_blue() {
+        assert_eq!(bgra_to_rgba(&[1, 2, 3, 0], 4, 1, 1), [3, 2, 1, 255]);
     }
 }

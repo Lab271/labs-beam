@@ -1,5 +1,7 @@
 // Ported from labs-input-viewer's post-fx.js COMPOSITE; Beam's own source since #10 (2026-10).
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform vec2 uTexel;

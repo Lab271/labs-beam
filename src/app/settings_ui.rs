@@ -208,7 +208,7 @@ impl Beam {
         let mut close = false;
         let s = self.ui_scale;
 
-        let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width((MODAL_WIDTH * s).min(wall.width() - 64.0 * s));
             ui.horizontal(|ui| {
                 ui.heading("Settings");
@@ -316,9 +316,15 @@ impl Beam {
                 ui.end_row();
 
                 for (d, (enabled, state)) in devices.iter().zip(states) {
-                    let key = status::input_key_label(enabled.then_some(enabled_index));
+                    // An input with fixed views takes two keys, 5:1 then 16:10.
+                    let split = self.settings.fixed_views(&d.id);
+                    let key = if *enabled && split {
+                        format!("{}/{}", status::input_key_label(Some(enabled_index)), status::input_key_label(Some(enabled_index + 1)))
+                    } else {
+                        status::input_key_label(enabled.then_some(enabled_index)).to_owned()
+                    };
                     if *enabled {
-                        enabled_index += 1;
+                        enabled_index += if split { 2 } else { 1 };
                     }
                     input_cell(ui, 0, s, |ui| {
                         ui.label(egui::RichText::new(key).monospace().strong());
@@ -385,10 +391,28 @@ impl Beam {
                     ui.vertical(|ui| {
                         ui.set_max_width(NAME_WIDTH * s);
                         self.references_cell(ui, &d.id);
-                        ui.horizontal_top(|ui| {
-                            ui.weak("Cropping:");
-                            self.crop_cell(ui, &d.id);
-                        });
+                        let mut split = self.settings.fixed_views(&d.id);
+                        if ui.checkbox(&mut split, "Show as two inputs, 5:1 and 16:10")
+                            .on_hover_text("For a presenter's laptop: whoever picks the input picks the shape, and the crop is fixed. A dark slide can never resize the picture.")
+                            .changed()
+                        {
+                            self.settings.input_mut(&d.id).beam_fixed_views = split.then_some(true);
+                        }
+                        if split {
+                            ui.label(egui::RichText::new("Cropping: fixed by the shape picked").small().weak());
+                        } else if let Some((w, h)) = self.card_res.get(&d.id).filter(|_| self.settings.crop_mode(&d.id) != CropMode::Off) {
+                            // The card says what the source sends (#40): no guessing.
+                            ui.label(egui::RichText::new(format!("Cropping: to the source, {w} x {h}, as the card reports it")).small().weak());
+                            ui.horizontal_top(|ui| {
+                                ui.weak("If the card stops reporting:");
+                                self.crop_cell(ui, &d.id);
+                            });
+                        } else {
+                            ui.horizontal_top(|ui| {
+                                ui.weak("Cropping:");
+                                self.crop_cell(ui, &d.id);
+                            });
+                        }
                         ui.add_space(4.0 * s);
                     });
                     ui.end_row();
@@ -649,7 +673,7 @@ impl Beam {
             egui::Grid::new("settings-artnet").num_columns(2).spacing([16.0 * s, 10.0 * s]).show(ui, |ui| {
                 ui.label("Relay URL");
                 let url = ui.add(egui::TextEdit::singleline(&mut self.settings.artnet_url)
-                    .hint_text("https://spacelights.lab271.io").desired_width(320.0 * s));
+                    .hint_text("http://artnet-relay.local:8000").desired_width(320.0 * s));
                 editing_url = url.has_focus();
                 if url.lost_focus() {
                     self.settings.artnet_url = self.settings.artnet_url.trim().to_owned();
@@ -766,6 +790,11 @@ impl Beam {
             }
             ui.end_row();
 
+            ui.label("Laptop tip");
+            ui.checkbox(&mut self.settings.aspect_hint, "In single view, suggest 3840 x 768 to a laptop that does not fill the wall")
+                .on_hover_text("Shown for 15 s when a cropped picture is narrower than 16:9. Off by default: on the old HDBaseT link a resolution change lost the picture (ADR 0016).");
+            ui.end_row();
+
             ui.label("Motion");
             ui.checkbox(&mut self.settings.reduced_motion, "Reduce motion: switch inputs and views instantly");
             ui.end_row();
@@ -866,7 +895,7 @@ impl Beam {
         for (i, half) in halves {
             let r = map(half);
             p.rect_filled(r, 0.0, Color32::from_rgb(34, 38, 48));
-            let text = self.label_of(self.sides[i].as_ref());
+            let text = self.side_label(i);
             p.text(r.center(), Align2::CENTER_CENTER, text, crate::ui_scale::font(12.0, ui_s, ppp), Color32::from_gray(200));
         }
         if let (Some(logo), Some(r)) = (&self.logo, logo_at) {
@@ -958,7 +987,7 @@ mod tests {
         for _ in 0..3 {
             let output = ctx.run_ui(input(), |root| {
                 let ctx = root.ctx().clone();
-                egui::Area::new(egui::Id::new("test-modal")).fixed_pos(pos2(0.0, 0.0)).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("test-modal")).fixed_pos(pos2(0.0, 0.0)).show(&ctx, |ui| {
                     ui.set_width(MODAL_WIDTH * s);
                     let body = vec2(ui.available_width(), 440.0 * s);
                     ui.allocate_ui_with_layout(body, egui::Layout::left_to_right(egui::Align::Min), |ui| {

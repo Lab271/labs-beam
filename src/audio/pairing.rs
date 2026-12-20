@@ -32,7 +32,13 @@
 //!    `Game Capture HD60 S+`. A built-in microphone never matches a webcam
 //!    this way: `MacBook Pro Microphone` shares no core with `FaceTime HD
 //!    Camera`.
-//! 4. Each audio device pairs at most once, and an operator override
+//! 4. **Blackmagic DeckLink.** Its video inputs are all `Blackmagic WDM
+//!    Capture`, numbered by Windows, and its audio inputs are `Line In
+//!    (Blackmagic DeckLink 8K Pro (N) Audio)`: no name in common. The driver
+//!    numbers both: the video id ends in `decklinkcaptureN`, the audio
+//!    adapter carries `(N)`. Both reduce to the core `blackmagic decklink`
+//!    with instance N, and pair by rule 2 (#110).
+//! 5. Each audio device pairs at most once, and an operator override
 //!    (`inputs.<id>.audioDevice` in settings.json, a case-insensitive
 //!    substring of the audio name, or `none`) beats all of the above -- the
 //!    escape hatch if rule 2 guesses the two cards the wrong way round.
@@ -81,7 +87,25 @@ fn core(name: &str) -> Option<Core> {
     while words.len() > 1 && matches!(words.last().map(String::as_str), Some("audio" | "video")) {
         words.pop();
     }
+    // Rule 4: a DeckLink audio adapter, `Blackmagic DeckLink 8K Pro (N)`.
+    if words.len() > 2 && words[..2] == ["blackmagic", "decklink"] {
+        let n = words.last().and_then(|w| w.strip_prefix('(')?.strip_suffix(')')?.parse().ok());
+        if n.is_some() {
+            return Some(decklink(n));
+        }
+    }
     (!words.is_empty()).then_some(Core { words, instance })
+}
+
+fn decklink(instance: Option<u32>) -> Core {
+    Core { words: vec!["blackmagic".into(), "decklink".into()], instance }
+}
+
+/// Rule 4, the video side: a DeckLink input by its device path, which ends
+/// in `decklinkcaptureN`. Its label (`Blackmagic WDM Capture (2)`) is
+/// numbered by Windows in enumeration order, not by input.
+fn decklink_video(id: &str) -> Option<Core> {
+    crate::capture::decklink_input(id).map(|n| decklink(Some(n)))
 }
 
 /// `endpoint (adapter)` -> `(endpoint, adapter)`; the last balanced
@@ -159,7 +183,7 @@ pub fn pair(
     let mut taken = vec![false; audio.len()];
     let mut done = vec![false; videos.len()];
 
-    // Rule 4 first: an override is the operator's word.
+    // Rule 5 first: an override is the operator's word.
     for (v, (id, _)) in videos.iter().enumerate() {
         let Some(want) = overrides.get(*id).map(|w| w.trim().to_lowercase()) else { continue };
         done[v] = true;
@@ -176,7 +200,7 @@ pub fn pair(
     // name numbers itself.
     let video_cores: Vec<Option<(Core, u32)>> = {
         let mut seen: HashMap<Vec<String>, u32> = HashMap::new();
-        videos.iter().map(|(_, label)| core(label).map(|c| {
+        videos.iter().map(|(id, label)| decklink_video(id).or_else(|| core(label)).map(|c| {
             let ord = ordinal(&mut seen, &c);
             (c, ord)
         })).collect()
@@ -331,6 +355,39 @@ mod tests {
         let p = run(&videos, WALL_AUDIO, &[("v1", "none")]);
         assert_eq!(p.get("v1"), None);
         assert!(p.contains_key("v2"));
+    }
+
+    #[test]
+    fn decklink_inputs_pair_by_the_drivers_input_number() {
+        // As the wall lists them (2026-12-04): Windows numbers the video
+        // labels in its own order, the ids carry the input.
+        let dl = |n: u32| format!(r"camera-\\?\decklink#avstream#6&29f5cae&0&0#{{e5323777}}\decklinkcapture{n}");
+        let ids = [dl(2), dl(4), dl(1), dl(3)];
+        let videos = [
+            (ids[0].as_str(), "Blackmagic WDM Capture (2)"),
+            (ids[1].as_str(), "Blackmagic WDM Capture (4)"),
+            (ids[2].as_str(), "Blackmagic WDM Capture"),
+            (ids[3].as_str(), "Blackmagic WDM Capture (3)"),
+            ("e1", "Game Capture 4K60 Pro MK.2 (2)"),
+            ("e2", "Game Capture 4K60 Pro MK.2"),
+        ];
+        let names = [
+            "Line In (Blackmagic DeckLink 8K Pro (1) Audio)",
+            "Line In (Blackmagic DeckLink 8K Pro (3) Audio)",
+            "Line In (Blackmagic DeckLink 8K Pro (4) Audio)",
+            "Game Capture 4K60 Pro MK.2 Audio (2) (Game Capture 4K60 Pro MK.2)",
+            "Game Capture 4K60 Pro MK.2 Audio (2- Game Capture 4K60 Pro MK.2)",
+            "Line In (Blackmagic DeckLink 8K Pro (2) Audio)",
+        ];
+        let p = run(&videos, &names, &[]);
+        assert_eq!(p[&ids[2]], names[0]);
+        assert_eq!(p[&ids[0]], names[5]);
+        assert_eq!(p[&ids[3]], names[1]);
+        assert_eq!(p[&ids[1]], names[2]);
+        // The Elgato cards pair as before: by the adapter's `2-`, not the
+        // endpoint's `(2)`, which only tells two endpoint names apart.
+        assert_eq!(p["e1"], names[4]);
+        assert_eq!(p["e2"], names[3]);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 // Ported from labs-input-viewer's wave-tank.js SIM_FRAG; Beam's own source since #10 (2026-10).
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 uniform sampler2D uState;   // r = current height, g = previous height
 uniform vec2 uTexel;
 uniform float uDamping;

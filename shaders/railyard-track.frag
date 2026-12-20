@@ -1,5 +1,7 @@
 // Beam's own shader (#38): Railyard's track. There is no Electron original; the lattice is truchet.js's, on the CPU in track.rs.
 #version 330 core
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2025-2026 Schuberg Philis / Lab271
 uniform vec3 iResolution;
 uniform float iTime;
 uniform sampler2D uTile;  // per fine cell: r = log2 of the tile size, g = layout, b = layout it dissolves from, a = how far (1 settled)

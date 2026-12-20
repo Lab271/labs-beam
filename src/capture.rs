@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use crate::filelog::{log_error, log_info, log_warn};
 
+#[cfg(windows)]
+mod decklink;
+
 pub const MOCK_PREFIX: &str = "mock-input-";
 const MOCK_WIDTH: usize = 1280;
 const MOCK_HEIGHT: usize = 720;
@@ -165,6 +168,8 @@ impl Stream {
                         }
                         None => run_mock(n, d.mock_fault, d.mock_shape, &s, &st, &ctx),
                     }
+                } else if let Some(n) = decklink_input(&d.id) {
+                    run_decklink(n, &d, &s, &st, &ctx)
                 } else {
                     run_camera(&d, &s, &st, &ctx)
                 };
@@ -223,6 +228,27 @@ impl Drop for Stream {
             });
         }
     }
+}
+
+/// A Blackmagic DeckLink input's number, 1-based, from its WDM device path,
+/// which ends in `decklinkcaptureN` (#110). Its frames come from the
+/// DeckLink API (`capture/decklink.rs`), and its audio pairs by the number.
+pub fn decklink_input(id: &str) -> Option<u32> {
+    let id = id.to_ascii_lowercase();
+    let i = id.rfind("decklinkcapture")?;
+    let rest = &id[i + "decklinkcapture".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|&n| n >= 1)
+}
+
+#[cfg(windows)]
+fn run_decklink(n: u32, d: &Device, s: &Arc<Shared>, st: &AtomicBool, ctx: &egui::Context) -> Result<(), String> {
+    decklink::run(n, d, s, st, ctx)
+}
+
+#[cfg(not(windows))]
+fn run_decklink(_: u32, _: &Device, _: &Arc<Shared>, _: &AtomicBool, _: &egui::Context) -> Result<(), String> {
+    Err("DeckLink inputs are captured on Windows only".into())
 }
 
 fn publish(shared: &Shared, frame: Frame, ctx: &egui::Context) {
@@ -591,6 +617,16 @@ mod tests {
         for f in [false, true] {
             assert!(logs_thread_error("could not open (--mock-fault=fail)", f));
         }
+    }
+
+    #[test]
+    fn decklink_inputs_are_numbered_by_their_device_path() {
+        let id = r"camera-\\?\decklink#avstream#6&29f5cae&0&0#{e5323777-f976-4f5b-9b55-b94699c46e44}\decklinkcapture3";
+        assert_eq!(decklink_input(id), Some(3));
+        assert_eq!(decklink_input(&id.to_uppercase()), Some(3));
+        assert_eq!(decklink_input(r"camera-\\?\pci#ven_12ab&dev_0710#4&381bec2"), None);
+        assert_eq!(decklink_input("decklinkcapture"), None);
+        assert_eq!(decklink_input("decklinkcapture0"), None);
     }
 
     #[test]

@@ -7,7 +7,7 @@
 | **Area** | Signal |
 | **Evidence** | `renderer.js:1129-1169`, `ASPECT_HINT_MS`; labs-videowall-config `edid/README.md` (08f8a82) |
 | **egui verdict** | Keep |
-| **egui status** | Not started |
+| **egui status** | Done |
 
 ## Context
 
@@ -33,3 +33,12 @@ applies to the presenter link.
 
 **Keep** off by default, behind the same setting. Revisit the default with
 the wall's current cabling. Needs [0015](0015-crop-black-bars-by-snapping-to-shapes.md) first.
+
+Built 2026-12-02: `aspectHint` in `settings.rs`, also a checkbox under
+Settings > Layout ("Laptop tip"), still off by default. `App::paint_aspect_hint`
+shows Electron's text for 15 s, 6% from the top of the wall, when the left
+input in single view has a crop narrower than 16:9 (`aspect_hint_due`), and
+again whenever the input or its crop's shape changes or single view is
+re-entered. With the default Saved boxes crop mode only the built-in 16:10
+box or a narrower saved box can set it off, so a dark slide does not
+(ADR 0015, #42). Logged as `[Crop] ... showing the 3840x768 tip`.
