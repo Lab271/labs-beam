@@ -45,10 +45,25 @@ unmaintained = "workspace"
 # zip >= 9. These three are about ZipArchive::extract; velopack never calls
 # it: it reads entries by_index and extracts them itself (bundle.rs). Remove
 # the ignores when velopack and vpk move to a zip 9 release.
+#
+# The later zip advisories do not reach Beam's build either: 0429 and 0546
+# are ZipArchive::extract again; 0545 needs the `aes-crypto` feature and 0547
+# the `legacy-zip` feature, neither enabled (velopack asks for `deflate`
+# only); 0548 is ZipStreamReader, which velopack does not use.
+#
+# chrono is a direct dependency (log file names and timestamps: filelog.rs,
+# remote_key.rs, artnet/client.rs), so `unmaintained = "workspace"` catches
+# it. It is unmaintained, not vulnerable; moving to jiff is its own change.
 ignore = [
     { id = "RUSTSEC-2026-0367", reason = "zip via velopack; needs zip 9" },
     { id = "RUSTSEC-2026-0368", reason = "zip via velopack; needs zip 9" },
     { id = "RUSTSEC-2026-0369", reason = "zip via velopack; needs zip 9" },
+    { id = "RUSTSEC-2026-0429", reason = "zip via velopack; ZipArchive::extract, not called" },
+    { id = "RUSTSEC-2026-0545", reason = "zip via velopack; aes-crypto feature not enabled" },
+    { id = "RUSTSEC-2026-0546", reason = "zip via velopack; ZipArchive::extract, not called" },
+    { id = "RUSTSEC-2026-0547", reason = "zip via velopack; legacy-zip feature not enabled" },
+    { id = "RUSTSEC-2026-0548", reason = "zip via velopack; ZipStreamReader, not used" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, not vulnerable; replacing it is a separate change" },
 ]
 
 [bans]
