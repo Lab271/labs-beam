@@ -87,6 +87,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0038](0038-cursor-and-transient-overlays.md) | Hide the cursor; confirm switches with a toast only when nothing else names the input | Accepted | Keep | Done |
 | [0039](0039-visual-language.md) | Visual language: SBP colours, system fonts only, sized for a lit room at a distance | Accepted | Keep | Partial |
 | [0040](0040-remote-keyboard.md) | Forward the presenter's clicker to a networked keyboard | Accepted | Keep | Partial |
+| [0058](0058-touch-panel-contract.md) | Let an external touch panel pick inputs and Dual/Single, by Beam polling it | Proposed | Keep (egui-only decision) | Not started |
 
 ### Platform
 
@@ -113,6 +114,7 @@ Defects, contradictions and doc drift found on the way are in
 | [0054](0054-scale-the-overlays-not-the-wall.md) | Scale the overlays, not the wall: a scaled egui `Style`, auto from the screen, `beamUiScale` | Accepted | Keep (egui-only decision) | Done |
 | [0055](0055-pace-shown-frames.md) | Pace shown frames: a small FIFO, one repeat or drop per phase wrap | Accepted (wall check pending) | Keep (egui-only decision) | Done |
 | [0056](0056-decklink-through-its-own-api.md) | Capture DeckLink inputs through the DeckLink API, not Media Foundation | Accepted | Keep (egui-only decision) | Done |
+| [0057](0057-update-trust.md) | Trust an update as far as the GitHub release; harden the release, not the client | Accepted (unsigned for now); hardening Proposed | Keep (egui-only decision) | Done (record); hardening Not started |
 
 ## Suggested port order
 
