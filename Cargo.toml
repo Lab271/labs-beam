@@ -21,7 +21,7 @@ cpal = "0.18"
 dirs = "7"
 # glow rather than the default wgpu: the screensavers are the Electron app's
 # GLSL, and glow runs it unchanged apart from the #version line.
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Local dates and times: log file names and lines (filelog.rs), status timestamps.
 jiff = "1"
